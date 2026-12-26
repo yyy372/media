@@ -1,0 +1,12 @@
+{
+  "llm_base_url": "https://api.siliconflow.cn/v1",
+  "llm_api_key": "",
+  "llm_model": "Qwen/Qwen2.5-72B-Instruct",
+  "llm_vision_model": "Qwen/Qwen2.5-VL-32B-Instruct",
+  "tts_provider": "edge_tts",
+  "tts_base_url": "",
+  "tts_api_key": "",
+  "tts_model": "tts-1",
+  "tts_voice": "alloy",
+  "asr_model": "base"
+}

@@ -1,0 +1,18 @@
+[Unit]
+Description=TG Video Download Console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+Group=user
+WorkingDirectory=/data/apps/tg-video-downloader
+ExecStart=/data/apps/tg-video-downloader/.venv/bin/python /data/apps/tg-video-downloader/app.py
+Restart=always
+RestartSec=3
+StandardOutput=append:/data/apps/tg-video-downloader/logs/server.log
+StandardError=append:/data/apps/tg-video-downloader/logs/server.log
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+[Unit]
+Description=NarratoAI WebUI (Streamlit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+Group=user
+WorkingDirectory=/data/apps/narratoai
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+ExecStart=/data/apps/narratoai/.venv/bin/streamlit run /data/apps/narratoai/webui.py --server.address=127.0.0.1 --server.port=8501 --server.baseUrlPath=/narratoai --server.headless=true --server.enableCORS=false --server.enableXsrfProtection=false --server.maxUploadSize=2048 --browser.gatherUsageStats=false
+Restart=always
+RestartSec=3
+StandardOutput=append:/data/apps/narratoai/logs/narratoai.log
+StandardError=append:/data/apps/narratoai/logs/narratoai.log
+
+[Install]
+WantedBy=multi-user.target

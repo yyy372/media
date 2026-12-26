@@ -1,0 +1,3198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TG 视频下载控制台</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --panel2: #273449; --line: #334155;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #34d399;
+    --warn: #fbbf24; --err: #f87171; --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 8px; padding: 7px 12px; font-size: 13px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #0284c7; border-color: #0284c7; color: #fff; }
+  button.primary:hover { background: #0369a1; }
+  button.danger { color: #fca5a5; border-color: #7f1d1d; background: #3b1111; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  input, select, textarea { background: #0b1220; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  textarea { resize: vertical; min-height: 60px; width: 100%; }
+  a { color: var(--accent); }
+  .hidden { display: none !important; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+  .brand { font-weight: 700; font-size: 16px; white-space: nowrap; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .pill.ok { color: var(--ok); border-color: #065f46; }
+  .pill.warn { color: var(--warn); border-color: #78350f; }
+  .pill.err { color: var(--err); border-color: #7f1d1d; }
+  .spacer { flex: 1; }
+  nav { display: flex; gap: 8px; }
+  nav button.active { border-color: var(--accent); color: var(--accent); background: #0c2a3d; }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); margin-left: 6px; }
+  .badge.channel { color: #7dd3fc; border-color: #0369a1; }
+  .badge.bot { color: #c4b5fd; border-color: #6d28d9; }
+  .badge.group { color: #86efac; border-color: #166534; }
+  .badge.private { color: #cbd5e1; }
+  .badge.warn { color: var(--warn); border-color: #78350f; }
+  .badge.ok { color: var(--ok); border-color: #065f46; }
+  .badge.err { color: var(--err); border-color: #7f1d1d; }
+
+  /* login */
+  #loginView { max-width: 680px; margin: 30px auto; padding: 0 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; }
+  .card h3 { margin: 0 0 12px; font-size: 15px; }
+  .card .hint { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 8px; }
+  .form-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .form-row input { flex: 1; min-width: 180px; }
+  .msg { margin-top: 10px; font-size: 13px; min-height: 18px; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  .qr-box { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 12px; }
+  .qr-box img { width: 240px; height: 240px; background: #fff; border-radius: 10px; padding: 8px; }
+
+  /* console */
+  #consoleView { display: flex; height: calc(100vh - 53px); }
+  aside { width: 300px; min-width: 260px; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
+  .side-top { padding: 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .side-top input, .side-top select { width: 100%; }
+  #chatList { flex: 1; overflow-y: auto; padding: 6px; }
+  .chat-item { padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px; border: 1px solid transparent; }
+  .chat-item:hover { background: var(--panel2); }
+  .chat-item.active { background: #0c2a3d; border-color: #0369a1; }
+  .chat-item .t { font-weight: 600; font-size: 13px; word-break: break-all; }
+  .chat-item .s { color: var(--muted); font-size: 11px; margin-top: 3px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  main.content { flex: 1; overflow-y: auto; padding: 16px 20px; }
+  .empty { color: var(--muted); text-align: center; padding: 60px 20px; }
+  .chat-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .chat-header h2 { margin: 0; font-size: 18px; word-break: break-all; }
+  .tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+  .tabs button { border: none; background: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; color: var(--muted); }
+  .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .toolbar input { width: 130px; }
+  .video-card { display: flex; gap: 10px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
+  .video-card.selected { border-color: var(--accent); background: #10263a; }
+  .video-card .body { flex: 1; min-width: 0; }
+  .video-card .fname { font-weight: 600; word-break: break-all; }
+  .video-card .meta { color: var(--muted); font-size: 12px; margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .video-card .cap { color: #cbd5e1; font-size: 12px; margin-top: 5px; white-space: pre-wrap; word-break: break-word; max-height: 54px; overflow: hidden; }
+  .video-card .ops { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+  .video-card input[type=checkbox] { width: 16px; height: 16px; margin-top: 3px; }
+  .rule-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
+  .rule-card .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .rule-card .desc { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.6; }
+  .rule-form { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .field input, .field select { width: 100%; }
+  .field.wide { grid-column: 1 / -1; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .check input { width: 15px; height: 15px; }
+
+  /* downloads */
+  #downloadsView { max-width: 980px; margin: 0 auto; padding: 16px; }
+  #linksView { max-width: 940px; margin: 0 auto; padding: 16px; }
+  .galaxy-card { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); margin-top: 12px; }
+  .galaxy-card .cover { width: 160px; height: 100px; object-fit: cover; border-radius: 8px; background: #0b1220; flex: 0 0 auto; }
+  .galaxy-card .info { flex: 1; min-width: 0; }
+  .galaxy-card .title { font-weight: 700; font-size: 15px; word-break: break-word; }
+  .galaxy-card .desc { color: var(--muted); font-size: 12px; margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
+  .galaxy-card .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .galaxy-list-item { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; background: var(--panel); flex-wrap: wrap; }
+  .galaxy-list-item .li-title { flex: 1; min-width: 180px; word-break: break-word; }
+  .img-grid { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .img-grid .img-item { width: 110px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .img-grid .img-item img { width: 110px; height: 110px; object-fit: cover; display: block; background: #0b1220; }
+  .img-grid .img-item button { width: 100%; border: none; border-top: 1px solid var(--line); border-radius: 0; }
+  .dl-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
+  .dl-card .top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .dl-card .name { font-weight: 600; word-break: break-all; }
+  .dl-card .meta { color: var(--muted); font-size: 12px; margin-top: 4px; word-break: break-all; }
+  .progress { height: 7px; background: #0b1220; border-radius: 999px; overflow: hidden; margin-top: 8px; }
+  .progress > div { height: 100%; background: var(--accent); transition: width .3s; }
+  .dl-card .ops { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 80; }
+  .modal { width: 380px; max-width: calc(100vw - 32px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .modal h3 { margin: 0 0 12px; font-size: 15px; }
+  .modal .field { margin-bottom: 10px; }
+  .modal .field input { width: 100%; }
+  .modal .ops { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #0c2a3d; border: 1px solid #0369a1; color: #e0f2fe; padding: 9px 16px; border-radius: 10px; font-size: 13px; z-index: 99; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  .section-title { font-size: 14px; font-weight: 700; margin: 14px 0 8px; }
+
+  /* ---- v2 UI refresh & integrated studio ---- */
+  body { background: radial-gradient(1200px 600px at 20% -10%, #12314a 0%, #0b1220 45%, #070c16 100%) fixed; }
+  header { backdrop-filter: blur(12px); background: rgba(15,23,42,.82); box-shadow: 0 4px 24px rgba(0,0,0,.35); }
+  .brand { font-size: 17px; letter-spacing: .3px; background: linear-gradient(90deg,#7dd3fc,#a78bfa); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  nav { flex-wrap: wrap; }
+  nav button { border-radius: 999px; padding: 7px 14px; background: rgba(30,41,59,.7); transition: all .15s; }
+  nav button:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(56,189,248,.18); }
+  button { transition: all .15s; }
+  button.primary { background: linear-gradient(135deg,#0ea5e9,#6366f1); border: none; box-shadow: 0 4px 14px rgba(56,189,248,.25); }
+  button.primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+  .card, .video-card, .rule-card, .dl-card { box-shadow: 0 8px 26px rgba(0,0,0,.22); }
+  .page-wrap { max-width: 1120px; margin: 0 auto; padding: 18px 20px 40px; }
+  .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .page-head h2 { margin: 0; font-size: 20px; }
+  .page-head .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .media-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 8px 26px rgba(0,0,0,.22); }
+  .media-card video { width: 100%; height: 170px; background: #000; object-fit: cover; }
+  .media-card .mc-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .media-card .mc-name { font-weight: 700; word-break: break-all; font-size: 13px; }
+  .media-card .mc-meta { color: var(--muted); font-size: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .media-card .mc-ops { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+  .media-card .mc-ops button { padding: 5px 9px; font-size: 12px; }
+  .ai-frame { width: 100%; height: 680px; border: 1px solid var(--line); border-radius: 10px; background: #0b1220; margin-top: 10px; }
+  .seg-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  .seg-table th, .seg-table td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; }
+  .seg-table th { color: var(--muted); font-weight: 500; }
+  #mediaModal video { width: 100%; max-height: 62vh; background: #000; border-radius: 8px; }
+  .modal.wide-media { width: 97vw !important; max-width: 97vw !important; }
+  .modal.wide-media video { max-height: 80vh !important; }
+  .modal.focus-media .trim-panel { display: none; }
+  #mediaModalVideo:fullscreen { width: 100vw; height: 100vh; max-height: 100vh; object-fit: contain; background: #000; }
+  .trim-panel { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(15,23,42,.5); }
+  .trim-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+  .trim-row input[type=number] { width: 96px; }
+  .trim-chip { padding: 4px 10px; font-size: 12px; border-radius: 999px; cursor: pointer; }
+  .badge.tg { color: #7dd3fc; border-color: #0369a1; }
+  .badge.galaxy { color: #86efac; border-color: #166534; }
+  .badge.viral { color: #f0abfc; border-color: #86198f; }
+  .badge.upload { color: #fde68a; border-color: #92400e; }
+  .badge.narratoai { color: #67e8f9; border-color: #0e7490; }
+  .badge.ai { color: #c4b5fd; border-color: #6d28d9; }
+  .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .sub-box { background: rgba(15,23,42,.55); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .sub-box h4 { margin: 0 0 8px; font-size: 14px; }
+  .out-video { width: 100%; max-height: 380px; background: #000; border-radius: 8px; margin-top: 8px; }
+
+  /* ---- 项目大厅与项目内导航外壳 ---- */
+  .brand { cursor: pointer; user-select: none; }
+  .home-wrap { max-width: 1200px; margin: 0 auto; padding: 26px 20px 50px; }
+  .home-head { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+  .home-head h1 { margin: 0 0 6px; font-size: 22px; }
+  .home-head .sub { color: var(--muted); font-size: 13px; }
+  .home-strip { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+  .home-strip span { font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
+  .proj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; }
+  .proj-card { background: linear-gradient(155deg, #1e293b 0%, #162032 100%); border: 1px solid var(--line); border-radius: 16px; padding: 20px; cursor: pointer; transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; display: flex; flex-direction: column; gap: 10px; }
+  .proj-card:hover { transform: translateY(-3px); border-color: var(--accent); box-shadow: 0 14px 30px rgba(0,0,0,.28); }
+  .proj-top { display: flex; align-items: center; gap: 12px; }
+  .proj-ico { width: 48px; height: 48px; border-radius: 13px; display: flex; align-items: center; justify-content: center; font-size: 25px; flex-shrink: 0; }
+  .proj-name { font-size: 17px; font-weight: 700; color: var(--text); }
+  .proj-tagline { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .proj-desc { font-size: 12.5px; color: var(--muted); line-height: 1.6; min-height: 40px; }
+  .proj-status { font-size: 12px; color: var(--ok); display: flex; align-items: center; gap: 6px; min-height: 20px; flex-wrap: wrap; }
+  .proj-quick { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .proj-quick button { font-size: 12px; padding: 5px 12px; border-radius: 999px; background: rgba(15,23,42,.55); }
+
+  .proj-wrap { max-width: 1180px; margin: 0 auto; padding: 18px 20px 40px; }
+  .proj-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+  .proj-bar-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .proj-bar-ico { font-size: 28px; }
+  .proj-bar h2 { margin: 0 0 3px; font-size: 20px; }
+  .proj-bar-sub { color: var(--muted); font-size: 12px; }
+  .sub-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .sub-tabs button { border-radius: 999px; padding: 8px 18px; font-size: 13px; background: rgba(30,41,59,.75); }
+  .sub-tabs button.active { border-color: var(--accent); color: #fff; background: #0369a1; }
+  #projectShellView .pslot > .page-wrap { max-width: none; padding: 0; margin: 0; }
+  #slotDlTg #consoleView { display: flex; height: calc(100vh - 245px); min-height: 580px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  #slotDlTg aside { width: 285px; }
+  .pipe-lock-banner { padding: 10px 13px; border-radius: 10px; background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.3); font-size: 13px; margin-bottom: 12px; line-height: 1.5; }
+  .media-filter-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .media-filter-bar button { border-radius: 999px; font-size: 12px; padding: 5px 14px; }
+  .media-filter-bar button.active { border-color: var(--accent); color: #fff; background: #0369a1; }
+  @media (max-width: 820px) {
+    #slotDlTg #consoleView { flex-direction: column; height: auto; min-height: 0; }
+    #slotDlTg aside { width: 100%; min-width: 0; max-height: 250px; border-right: none; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand" id="brandHome" title="点击返回项目大厅">🌰 视频创作中心</div>
+  <div id="statusPill" class="pill">连接中…</div>
+  <div class="spacer"></div>
+  <nav id="mainNav" class="hidden" style="align-items:center">
+    <button id="topHomeBtn">🏠 项目大厅</button>
+    <button id="topSettingsBtn">⚙️ AI接口配置</button>
+  </nav>
+  <button id="changePwBtn" title="修改控制台访问密码">修改密码</button>
+</header>
+
+<section id="loginView">
+  <div class="card">
+    <h3>1. 填写 API 凭据</h3>
+    <div class="form-row">
+      <input id="apiId" type="number" placeholder="api_id" min="1">
+      <input id="apiHash" type="password" placeholder="api_hash">
+      <button id="saveConfigBtn" class="primary">保存凭据</button>
+    </div>
+    <div class="hint" id="configHint">
+      凭据会保存在本机 <code>data/config.json</code>（权限 600），不会外传。填好保存后会自动进入登录步骤。
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>2. 登录 Telegram</h3>
+    <div id="authStateText" class="hint">等待凭据…</div>
+
+    <div id="phoneForm" class="hidden" style="margin-top:12px">
+      <div class="form-row">
+        <input id="phoneInput" type="tel" placeholder="手机号（带国家码，如 +8613800138000）">
+        <button id="sendPhoneBtn" class="primary">发送验证码</button>
+      </div>
+      <div class="hint">验证码会发到你的 Telegram 客户端（不是短信）里；没收到可点下方「扫码登录」。</div>
+    </div>
+
+    <div id="qrSection" style="margin-top:12px">
+      <div class="form-row">
+        <button id="qrBtn">扫码登录（用手机 Telegram 扫码）</button>
+      </div>
+      <div id="qrBox" class="qr-box hidden">
+        <img id="qrImg" alt="Telegram 登录二维码">
+        <div class="hint">打开手机 Telegram → 设置 → 设备 → 扫描二维码，确认登录。二维码约 30 秒内有效，过期请重新点上方按钮。</div>
+        <button id="switchPhoneBtn">改用手机号登录</button>
+      </div>
+    </div>
+
+    <div id="codeForm" class="hidden" style="margin-top:12px">
+      <div class="form-row">
+        <input id="codeInput" type="text" placeholder="Telegram 验证码" autocomplete="one-time-code">
+        <button id="sendCodeBtn" class="primary">提交验证码</button>
+      </div>
+      <div class="hint" id="codeInfo"></div>
+    </div>
+
+    <div id="passwordForm" class="hidden" style="margin-top:12px">
+      <div class="form-row">
+        <input id="passwordInput" type="password" placeholder="两步验证密码">
+        <button id="sendPasswordBtn" class="primary">提交密码</button>
+      </div>
+      <div class="hint" id="pwHint"></div>
+    </div>
+
+    <div id="loginMsg" class="msg"></div>
+  </div>
+</section>
+
+<!-- 第一层：项目大厅 -->
+<section id="homeView" class="hidden">
+  <div class="home-wrap">
+    <div class="home-head">
+      <div>
+        <h1>我的项目工作台</h1>
+        <div class="sub">点击任意项目卡片进入专属功能页面；卡片底部小按钮可直达具体子功能。</div>
+      </div>
+      <button id="homeRefreshBtn">🔄 刷新状态</button>
+    </div>
+    <div class="home-strip">
+      <span id="stripTg">TG：查询中…</span>
+      <span id="stripDisk">正在读取磁盘与任务状态…</span>
+    </div>
+    <div class="proj-grid">
+      <div class="proj-card" data-open-proj="dl">
+        <div class="proj-top">
+          <div class="proj-ico" style="background:rgba(56,189,248,.16)">📥</div>
+          <div><div class="proj-name">下载中心</div><div class="proj-tagline">TG 下载 + 链接下载</div></div>
+        </div>
+        <div class="proj-desc">Telegram 频道/机器人找片、发消息搜资源、自动追新规则；以及网页链接解析下载（yt-dlp 自建解析 + galaxy 备用）。</div>
+        <div class="proj-status" id="homeStatus_dl"><span>查询中… · 下载记录 </span><span id="dlCount">0</span></div>
+        <div class="proj-quick">
+          <button data-quick-proj="dl" data-quick-sub="tg">TG 会话找片</button>
+          <button data-quick-proj="dl" data-quick-sub="links">链接解析</button>
+          <button data-quick-proj="dl" data-quick-sub="records">下载记录</button>
+        </div>
+      </div>
+
+      <div class="proj-card" data-open-proj="narratoai">
+        <div class="proj-top">
+          <div class="proj-ico" style="background:rgba(167,139,250,.18)">🎬</div>
+          <div><div class="proj-name">NarratoAI</div><div class="proj-tagline">AI 影视解说引擎</div></div>
+        </div>
+        <div class="proj-desc">NarratoAI 官方原生影视解说工作台（完整功能界面内嵌）：自动文案、配音、字幕与剪辑成片。</div>
+        <div class="proj-status" id="homeStatus_narratoai">查询中…</div>
+        <div class="proj-quick">
+          <button data-quick-proj="narratoai" data-quick-sub="native">进入原生工作台</button>
+        </div>
+      </div>
+
+      <div class="proj-card" data-open-proj="hypit">
+        <div class="proj-top">
+          <div class="proj-ico" style="background:rgba(244,114,182,.16)">✨</div>
+          <div><div class="proj-name">Hypit</div><div class="proj-tagline">精编渲染与爆款复刻</div></div>
+        </div>
+        <div class="proj-desc">本地 Chromium 精编引擎（分段低内存渲染）：承载模式 A 参考爆款复刻精编，也可手动创建项目构建字幕/转场成片。</div>
+        <div class="proj-status" id="homeStatus_hypit">查询中…</div>
+        <div class="proj-quick">
+          <button data-quick-proj="hypit" data-quick-sub="viral">爆款复刻流水线</button>
+          <button data-quick-proj="hypit" data-quick-sub="projects">项目与构建</button>
+        </div>
+      </div>
+
+      <div class="proj-card" data-open-proj="media">
+        <div class="proj-top">
+          <div class="proj-ico" style="background:rgba(251,191,36,.16)">🗂️</div>
+          <div><div class="proj-name">媒体库</div><div class="proj-tagline">素材与成片中心</div></div>
+        </div>
+        <div class="proj-desc">统一管理所有下载、上传、截取与 AI 成片：在线预览放大/全屏、✂️ 选范围截取片段、🌐 转网页可看版与分发素材。</div>
+        <div class="proj-status" id="homeStatus_media">查询中…</div>
+        <div class="proj-quick">
+          <button data-quick-proj="media" data-quick-sub="main">浏览全部素材</button>
+          <button id="homeUploadQuickBtn">上传视频</button>
+        </div>
+      </div>
+
+      <div class="proj-card" data-open-proj="settings">
+        <div class="proj-top">
+          <div class="proj-ico" style="background:rgba(148,163,184,.18)">⚙️</div>
+          <div><div class="proj-name">接口与设置</div><div class="proj-tagline">全局配置 · 全项目通用</div></div>
+        </div>
+        <div class="proj-desc">配置 NarratoAI 与两条流水线共用的 LLM（写文案）与 TTS（配音）接口 Key、ASR 识别模型，以及控制台访问密码。</div>
+        <div class="proj-status" id="homeStatus_settings">查询中…</div>
+        <div class="proj-quick">
+          <button data-quick-proj="settings" data-quick-sub="ai">AI 接口配置</button>
+          <button data-quick-proj="settings" data-quick-sub="sec">账号与安全</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 第二层：项目专属功能页 -->
+<section id="projectShellView" class="hidden">
+  <div class="proj-wrap">
+    <div class="proj-bar">
+      <div class="proj-bar-left">
+        <button id="backHomeBtn">← 返回项目大厅</button>
+        <span class="proj-bar-ico" id="projBarIco">📥</span>
+        <div>
+          <h2 id="projBarTitle">下载中心</h2>
+          <div class="proj-bar-sub" id="projBarSub"></div>
+        </div>
+      </div>
+      <div id="projBarRight" class="form-row" style="gap:8px"></div>
+    </div>
+    <nav id="subTabBar" class="sub-tabs"></nav>
+
+    <div id="projectSlots" style="margin-top:16px">
+      <div class="pslot hidden" data-proj="dl" data-sub="tg" id="slotDlTg"></div>
+      <div class="pslot hidden" data-proj="dl" data-sub="links" id="slotDlLinks"></div>
+      <div class="pslot hidden" data-proj="dl" data-sub="records" id="slotDlRecords"></div>
+
+      <div class="pslot hidden" data-proj="narratoai" data-sub="pipe" id="slotNaPipe"></div>
+      <div class="pslot hidden" data-proj="narratoai" data-sub="native" id="slotNaNative">
+        <div class="card" style="padding:10px">
+          <div class="form-row" style="margin-bottom:8px;justify-content:space-between">
+            <span class="hint" style="margin:0">NarratoAI 原生工作台（官方完整界面，独立服务 127.0.0.1:8501 内嵌）· 视频来源选「从媒体库选择」即可直接挑选下载 / 上传 / 成品素材</span>
+            <div style="display:flex;gap:8px">
+              <button id="naReloadFrameBtn">🔄 刷新原生界面</button>
+              <a href="/narratoai/" target="_blank" rel="noopener"><button>↗ 新窗口打开</button></a>
+            </div>
+          </div>
+          <iframe id="narratoaiFrame" class="ai-frame" style="height:calc(100vh - 250px);min-height:560px" data-src="/narratoai/?embed=true"></iframe>
+        </div>
+      </div>
+
+      <div class="pslot hidden" data-proj="hypit" data-sub="viral" id="slotHypViral"></div>
+      <div class="pslot hidden" data-proj="hypit" data-sub="projects" id="slotHypProjects"></div>
+
+      <div class="pslot hidden" data-proj="media" data-sub="main" id="slotMediaMain"></div>
+
+      <div class="pslot hidden" data-proj="settings" data-sub="ai" id="slotSetAi"></div>
+      <div class="pslot hidden" data-proj="settings" data-sub="sec" id="slotSetSec">
+        <div class="card">
+          <h3>账号与安全</h3>
+          <div class="hint" style="margin-bottom:10px">控制台访问密码用于网页登录保护；Telegram 账号退出登录入口在「下载中心 → TG 会话与找片」左侧栏底部。</div>
+          <button id="secOpenPwBtn" class="primary">修改控制台访问密码</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="consoleView" class="hidden">
+  <aside>
+    <div class="side-top">
+      <input id="chatSearch" type="text" placeholder="搜索频道 / 机器人 / 群组…">
+      <div style="display:flex;gap:8px">
+        <select id="kindFilter" style="flex:1">
+          <option value="all">全部会话</option>
+          <option value="channel">频道</option>
+          <option value="bot">机器人</option>
+          <option value="group">群组</option>
+          <option value="private">私聊</option>
+        </select>
+        <button id="refreshChatsBtn" title="刷新会话列表">刷新</button>
+      </div>
+    </div>
+    <div id="chatList"></div>
+    <div style="padding:10px;border-top:1px solid var(--line)">
+      <button id="logoutBtn" class="danger hidden" style="width:100%" title="退出当前 Telegram 登录">退出 Telegram 登录</button>
+    </div>
+  </aside>
+  <main class="content" id="mainContent">
+    <div class="empty">从左边选择一个频道或机器人开始～</div>
+  </main>
+</section>
+
+<section id="downloadsView" class="hidden">
+  <div class="section-title" style="display:flex;align-items:center;gap:10px">
+    <span>下载记录</span>
+    <button id="refreshDlBtn">刷新</button>
+    <span class="hint" style="color:var(--muted);font-size:12px">保存目录：<code id="dlDirText"></code></span>
+  </div>
+  <div id="downloadsList"></div>
+</section>
+
+<section id="linksView" class="hidden">
+  <div class="card">
+    <h3>粘贴链接解析下载</h3>
+    <div class="form-row" style="margin-bottom:8px">
+      <select id="parseMode" style="width:300px">
+        <option value="ytdlp">自建解析（yt-dlp · 走本机 VPS）</option>
+        <option value="galaxy">galaxy 公共 API（备用）</option>
+      </select>
+      <span class="hint" style="margin-top:0">默认用 yt-dlp 本机解析；遇到 B 站 412 / 需要登录的平台可切到 galaxy 公共 API</span>
+    </div>
+    <div class="form-row">
+      <input id="galaxyUrl" type="text" placeholder="粘贴视频 / 图文链接，例如 https://www.bilibili.com/video/BV...">
+      <button id="galaxyParseBtn" class="primary">解析</button>
+    </div>
+    <div class="hint">自建解析基于 yt-dlp（支持 YouTube、SoundCloud、TikTok、X、Instagram、B 站等大部分平台）；galaxy 公共 API 覆盖更全（含小红书图文、微信、微博等）。解析后点「下载」会把文件下载保存到 VPS。</div>
+    <div id="galaxyMsg" class="msg"></div>
+    <div id="galaxyResult"></div>
+  </div>
+  <div class="card">
+    <h3 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">链接下载记录 <button id="refreshLinkDlBtn">刷新</button>
+      <span class="hint" style="color:var(--muted);font-size:12px">保存目录：<code id="linkDirText"></code></span>
+    </h3>
+    <div id="linkDlList"></div>
+  </div>
+</section>
+
+<section id="mediaView" class="hidden">
+  <div class="page-wrap">
+    <div class="page-head">
+      <div><h2>媒体库</h2><div class="sub">来自 Telegram 下载、链接下载、爆款复刻的视频素材，可直接预览、下载或送入 AI 剪辑</div></div>
+      <button id="refreshMediaBtn">刷新媒体库</button>
+    </div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="form-row">
+        <input id="mediaUploadInput" type="file" accept="video/*" style="flex:1">
+        <button id="mediaUploadBtn" class="primary">上传视频到媒体库</button>
+        <span id="uploadProgressText" class="hint" style="margin-top:0"></span>
+      </div>
+      <div class="hint">可上传你的无水印原视频或参考爆款视频；上传后会出现在媒体库，也可直接选去「爆款复刻」「AI 解说」「Hypit 剪辑」。</div>
+    </div>
+    <div id="mediaGrid" class="media-grid"></div>
+  </div>
+</section>
+
+<section id="viralView" class="hidden">
+  <div class="page-wrap">
+    <div class="page-head">
+      <div><h2>AI 复刻流水线</h2><div class="sub">NarratoAI（文案/配音/字幕/剪辑）+ Hypit（字幕样式/转场/精编）+ 本地 ASR 已完全打通；API Key 在下方填入即可</div></div>
+    </div>
+
+    <!-- API Key 配置 -->
+    <div class="card" style="margin-bottom:16px">
+      <h3 style="margin:0 0 10px">🔑 AI 接口配置（在这里填 API Key）</h3>
+      <div class="sub-box">
+        <h4>大语言模型 LLM（OpenAI 兼容接口；用于 NarratoAI 看片写文案 / 参考文案仿写）</h4>
+        <div class="cfg-grid">
+          <div class="field"><label>LLM Base URL</label><input id="aiLlmBase" placeholder="https://api.openai.com/v1 或硅基流动/DeepSeek 地址"></div>
+          <div class="field"><label>LLM API Key</label><input id="aiLlmKey" type="password" placeholder="sk-..."></div>
+          <div class="field"><label>文本模型</label><input id="aiLlmModel" placeholder="如 deepseek-chat / Qwen/Qwen2.5-72B-Instruct"></div>
+          <div class="field"><label>视觉模型（看图写解说用）</label><input id="aiLlmVision" placeholder="如 gpt-4o / Qwen/Qwen2.5-VL-32B-Instruct"></div>
+        </div>
+        <div class="form-row" style="margin-top:8px">
+          <button id="aiTestLlmBtn">测试 LLM</button>
+          <span id="aiTestLlmMsg" class="hint" style="margin-top:0"></span>
+        </div>
+      </div>
+      <div class="sub-box">
+        <h4>AI 配音 TTS（合成解说声音）</h4>
+        <div class="cfg-grid">
+          <div class="field"><label>TTS 引擎</label>
+            <select id="aiTtsProvider">
+              <option value="openai">OpenAI 兼容语音接口 (/audio/speech，推荐)</option>
+              <option value="edge_tts">免费 Edge-TTS（本 VPS 测试被微软 403 风控）</option>
+            </select>
+          </div>
+          <div class="field"><label>TTS Base URL</label><input id="aiTtsBase" placeholder="留空则复用上面 LLM Base URL"></div>
+          <div class="field"><label>TTS API Key</label><input id="aiTtsKey" type="password" placeholder="留空则复用上面 LLM API Key"></div>
+          <div class="field"><label>TTS 模型</label><input id="aiTtsModel" placeholder="如 tts-1 / fish-speech / CosyVoice2"></div>
+          <div class="field"><label>音色 voice（克隆填音色ID）</label><input id="aiTtsVoice" placeholder="如 alloy 或你的克隆音色 ID"></div>
+        </div>
+        <div class="form-row" style="margin-top:8px">
+          <button id="aiTestTtsBtn">测试 TTS</button>
+          <span id="aiTestTtsMsg" class="hint" style="margin-top:0"></span>
+        </div>
+      </div>
+      <div class="form-row">
+        <label style="font-size:13px;color:var(--muted)">本地语音识别 ASR 模型（提取参考片解说词，免 Key）：</label>
+        <select id="aiAsrModel">
+          <option value="tiny">tiny（最快，精度一般）</option>
+          <option value="base">base（推荐，已预下载）</option>
+          <option value="small">small（更准，较慢）</option>
+        </select>
+        <button id="aiSaveCfgBtn" class="primary">保存配置</button>
+        <span id="aiCfgMsg" class="hint" style="margin-top:0"></span>
+      </div>
+      <div class="hint">保存时会自动把 LLM 配置同步到 NarratoAI 的 config.toml，NarratoAI 页面和后台流水线两边通用。Key 只保存在本机 600 权限文件。</div>
+    </div>
+
+    <!-- 新建流水线 -->
+    <div class="card" style="margin-bottom:16px">
+      <h3 style="margin:0 0 10px">🚀 新建流水线任务</h3>
+      <div class="form-row" style="margin-bottom:10px">
+        <label style="font-size:13px;color:var(--muted)">流水线模式：</label>
+        <select id="pipeMode" style="width:420px;max-width:100%">
+          <option value="reference">模式 A：参考片文案/配音复刻 → AI 配音 → Hypit 字幕转场精编</option>
+          <option value="narratoai">模式 B：AI 影视解说（NarratoAI 引擎：自动写文案 + 配音字幕剪辑）</option>
+        </select>
+      </div>
+
+      <div class="cfg-grid">
+        <div class="field wide"><label>作品名称（可选）</label><input id="pipeName" placeholder="留空自动生成"></div>
+        <div class="field" id="pipeRefWrap"><label>参考爆款视频（提供文案/节奏/镜头参考）</label><select id="pipeRef"></select></div>
+        <div class="field"><label>无水印原视频（你的素材）</label><select id="pipeSrc"></select></div>
+      </div>
+
+      <div id="pipeRefFields">
+        <div class="cfg-grid">
+          <div class="field"><label>只取参考前几分钟（0=完整；默认2分钟）</label><input id="pipeMaxMin" type="number" min="0" step="0.5" value="2"></div>
+          <div class="field"><label>最多取多少段文案（控制长度）</label><input id="pipeMaxSegs" type="number" min="2" max="60" value="20"></div>
+        </div>
+        <div class="form-row" style="margin:8px 0">
+          <label class="check"><input type="checkbox" id="pipeRewrite" checked> 用 LLM 仿写文案（不勾则直接用提取的参考原文案；未填 Key 自动用原文案）</label>
+        </div>
+      </div>
+
+      <div id="pipeNarratoaiFields" class="hidden">
+        <div class="cfg-grid">
+          <div class="field wide"><label>AI 解说与电视剧原声的分配方式（OST）</label>
+            <select id="pipeOstMode">
+              <option value="all_narration">全程 AI 解说（文案每行都是解说；也可手动写「原声」行混排）</option>
+              <option value="intro_only">只在开头放一段 AI 解说，后面放电视剧原声原话</option>
+            </select>
+          </div>
+          <div class="field hidden" id="pipeOrigDurWrap"><label>开头解说后保留的原声原话时长（秒）</label><input id="pipeOrigDur" type="number" min="2" max="3600" value="60"></div>
+          <div class="field"><label>LLM 自动切镜头数（仅在没粘贴文案时生效）</label><input id="pipeSegCount" type="number" min="1" max="30" value="8"></div>
+          <div class="field"><label>给 LLM 的提示（风格/主题，可选）</label><input id="pipePrompt" placeholder="例如：搞笑吐槽风、悬疑紧凑风"></div>
+          <div class="field wide"><label>手动粘贴解说文案（写了就不需要 LLM Key；支持「原声」前缀精确控制哪段放电视剧原话）</label><textarea id="pipeCustomScript" rows="4" placeholder="普通行 = AI 解说（一行一段）&#10;想插入原片原声原话，可写以下任一种格式：&#10;  原声 00:20-01:00   （精确放原片第20秒到第60秒的原话）&#10;  原声 30秒           （接着前面往后放30秒电视剧原话）&#10;  混音 这句解说和原声一起放"></textarea></div>
+        </div>
+        <div class="hint" style="margin-top:6px">说明：AI 解说段自动配音并烧解说字幕；「原声」段不做 AI 配音、不烧解说文字，保留 100% 电视剧原声。选「只在开头解说」或写「原声」段时会自动帮你关闭「遮挡原片字幕」以免挡住电视剧原本的字幕（可在下方高级设置改回）。</div>
+      </div>
+
+      <details style="margin-top:10px">
+        <summary style="cursor:pointer;color:var(--accent);font-size:13px">高级：字幕样式 / 转场 / 画幅 / 混音设置</summary>
+        <div class="cfg-grid" style="margin-top:10px">
+          <div class="field"><label>画幅比例</label>
+            <select id="pipeAspect"><option value="source">跟随原片</option><option value="9:16">竖屏 9:16</option><option value="16:9">横屏 16:9</option><option value="1:1">方形 1:1</option></select>
+          </div>
+          <div class="field"><label>出片清晰度（影响渲染速度）</label>
+            <select id="pipeResolution"><option value="720p">720P 高清（推荐，最快最稳）</option><option value="1080p">1080P 超清（较慢）</option></select>
+          </div>
+          <div class="field"><label>画面填充方式</label>
+            <select id="pipeFit"><option value="cover">裁切铺满（cover）</option><option value="contain">完整保留（contain）</option></select>
+          </div>
+          <div class="field"><label>字幕字号</label><input id="pipeFontSize" type="number" min="16" max="120" value="38"></div>
+          <div class="field"><label>字幕颜色</label><input id="pipeFill" type="color" value="#ffffff" style="height:38px;padding:4px"></div>
+          <div class="field"><label>字幕描边色</label><input id="pipeStroke" type="color" value="#000000" style="height:38px;padding:4px"></div>
+          <div class="field"><label>字幕位置</label>
+            <select id="pipeYPos"><option value="bottom">底部</option><option value="center">居中</option><option value="top">顶部</option></select>
+          </div>
+          <div class="field"><label>转场效果</label>
+            <select id="pipeTransition"><option value="fade">淡入淡出</option><option value="none">硬切</option></select>
+          </div>
+          <div class="field"><label>声音混音</label>
+            <select id="pipeVoiceMix"><option value="voice_only">纯 AI 配音</option><option value="mix">AI 配音 + 20% 原声</option></select>
+          </div>
+        </div>
+        <div class="form-row" style="margin-top:8px">
+          <label class="check"><input type="checkbox" id="pipeBox" checked> 字幕带半透明圆角底色框</label>
+          <label class="check"><input type="checkbox" id="pipeMask" checked> NarratoAI 模式遮挡原片字幕（防字幕重叠）</label>
+        </div>
+      </details>
+
+      <div class="form-row" style="margin-top:12px">
+        <button id="pipeStartBtn" class="primary">开始执行流水线</button>
+        <button id="pipeRefreshBtn">刷新任务</button>
+      </div>
+      <div id="pipeMsg" class="msg"></div>
+    </div>
+
+    <div class="section-title">AI 流水线任务</div>
+    <div id="aiJobsList"></div>
+  </div>
+</section>
+
+<section id="aiView" class="hidden">
+  <div class="page-wrap">
+    <div class="page-head">
+      <div><h2>AI 剪辑</h2><div class="sub">已集成 NarratoAI（AI 影视解说）与 Hypit（AI 视频编排 / 复刻）</div></div>
+    </div>
+    <div class="card">
+      <h3>Hypit · AI 视频编排 / 复刻</h3>
+      <div class="hint">本地 Runtime 已就绪（无需 API Key 即可用本地 Chromium 渲染基础视频）。在媒体库点「Hypit 剪辑」或在这里选择视频创建项目并构建成片。</div>
+      <div class="form-row" style="margin-top:8px">
+        <select id="hypitMediaSelect" style="flex:1"></select>
+        <input id="hypitName" placeholder="项目名称（可选）" style="width:180px">
+        <button id="hypitCreateBtn" class="primary">创建 Hypit 项目</button>
+        <button id="hypitRefreshBtn">刷新项目</button>
+      </div>
+      <div id="hypitMsg" class="msg"></div>
+      <div id="hypitProjects"></div>
+    </div>
+  </div>
+</section>
+
+<div id="mediaModal" class="modal-mask hidden">
+  <div class="modal" id="mediaModalBox" style="width:1080px;max-width:calc(100vw - 32px);max-height:95vh;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+      <h3 id="mediaModalTitle" style="margin:0">视频预览</h3>
+      <div style="display:flex;gap:8px">
+        <button id="mediaZoomBtn">🔍 放大画面</button>
+        <button id="mediaFullscreenBtn" class="primary">⛶ 全屏观看</button>
+      </div>
+    </div>
+    <video id="mediaModalVideo" controls playsinline></video>
+
+    <div class="trim-panel" style="background:rgba(30,58,138,.16);border-color:rgba(96,165,250,.35)">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+        <strong style="font-size:14px">🌐 网页黑屏？一键转「网页可看版」</strong>
+        <span class="hint" style="margin:0">原文件不动，生成一份 H.264 副本（支持 HEVC/4K）</span>
+      </div>
+      <div class="trim-row">
+        <select id="webConvRes" style="flex:1;min-width:220px">
+          <option value="1080p">1080P 全高清（推荐：清晰流畅，体积适中）</option>
+          <option value="720p">720P 高清（更小更快，适合挑片段）</option>
+          <option value="480p">480P 流畅（极速预览、最省空间）</option>
+          <option value="2160p">4K 原分辨率 H.264（画质同原片，体积大、较慢）</option>
+        </select>
+        <button id="webConvStartBtn" class="primary">开始生成网页版</button>
+      </div>
+      <div id="webConvList" style="margin-top:8px"></div>
+    </div>
+
+    <div class="trim-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+        <strong style="font-size:14px">✂️ 在线观看 · 选范围截取</strong>
+        <span class="hint" id="trimCurTime" style="margin:0">当前 00:00.0 / 00:00.0</span>
+      </div>
+      <div class="trim-row">
+        <span style="font-size:12px;color:var(--muted)">起点(秒)</span>
+        <input type="number" id="trimStart" min="0" step="0.1" value="0">
+        <button id="trimSetStart" title="把视频当前播放位置设为起点">打点设为起点</button>
+        <button id="trimSeekStart" title="跳回起点播放">↦ 从起点播</button>
+        <span style="font-size:12px;color:var(--muted);margin-left:6px">终点(秒)</span>
+        <input type="number" id="trimEnd" min="0" step="0.1">
+        <button id="trimSetEnd" title="把视频当前播放位置设为终点">打点设为终点</button>
+        <button id="trimSeekEnd" title="跳到终点前几秒查看">↦ 看终点附近</button>
+      </div>
+      <div class="trim-row">
+        <span style="font-size:12px;color:var(--muted)">快捷时长：</span>
+        <button class="trim-chip" data-trim-dur="15">起点+15s</button>
+        <button class="trim-chip" data-trim-dur="30">起点+30s</button>
+        <button class="trim-chip" data-trim-dur="60">起点+1分钟</button>
+        <button class="trim-chip" data-trim-dur="120">起点+2分钟</button>
+        <button id="trimPreviewRange" class="primary" style="margin-left:auto">▶ 试播所选范围</button>
+      </div>
+      <div class="trim-row">
+        <input type="text" id="trimName" placeholder="文件名（留空自动命名）" style="flex:1;min-width:170px">
+        <select id="trimScaleMode" style="width:170px">
+          <option value="1080p">转 1080P（推荐）</option>
+          <option value="source">保持原分辨率</option>
+        </select>
+        <button id="trimSaveBtn" class="primary">✂️ 截取并保存到媒体库</button>
+      </div>
+      <div class="hint" style="margin-top:6px;margin-bottom:0">提示：直接拖动播放器进度条找到画面，点「打点设为起点 / 终点」，再点「试播所选范围」确认；默认终点先填前 60 秒避免误截全片。</div>
+      <div id="trimMsg" class="msg"></div>
+      <div class="ops hidden" id="trimDoneOps">
+        <button id="trimPreviewSaved">▶ 播放新截取的片段</button>
+        <button id="trimUseAsRef" class="primary">用作参考爆款</button>
+        <button id="trimUseAsSrc" class="primary">用作原视频</button>
+      </div>
+    </div>
+
+    <div class="ops" style="margin-top:10px"><button id="mediaModalClose">关闭</button></div>
+  </div>
+</div>
+
+<div id="pwModal" class="modal-mask hidden">
+  <div class="modal">
+    <h3>修改控制台访问密码</h3>
+    <div class="field">
+      <label>新密码（至少 6 位）</label>
+      <input id="newPw1" type="password" autocomplete="new-password" placeholder="输入新密码">
+    </div>
+    <div class="field">
+      <label>确认新密码</label>
+      <input id="newPw2" type="password" autocomplete="new-password" placeholder="再输入一次">
+    </div>
+    <div id="pwMsg" class="msg"></div>
+    <div class="ops">
+      <button id="pwCancelBtn">取消</button>
+      <button id="pwSaveBtn" class="primary">保存新密码</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+const state = {
+  status: null,
+  chats: [],
+  currentChat: null,
+  chatTab: 'history',
+  chatMessages: [],
+  chatMessageMap: {},
+  chatBeforeId: 0,
+  chatHasMore: false,
+  chatDraft: '',
+  chatAutoRefresh: true,
+  videos: [],
+  videosCursor: 0,
+  hasMore: false,
+  searchQuery: '',
+  selected: new Set(),
+  rules: [],
+  editingRuleId: null,
+  downloads: [],
+  linkDownloads: [],
+  media: [],
+  hypitProjects: [],
+  view: 'console',
+  chatsLoading: false,
+  lastAuthState: '',
+  lastLink: '',
+  statusTimer: null,
+};
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function fmtSize(n) {
+  n = Number(n || 0);
+  if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(0) + ' KB';
+  return n + ' B';
+}
+function fmtDur(s) {
+  s = Number(s || 0);
+  if (!s) return '未知';
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  return (h ? h + ':' : '') + String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
+}
+function fmtSpeed(bps) {
+  bps = Number(bps || 0);
+  if (!bps || bps <= 0) return '';
+  return fmtSize(bps) + '/s';
+}
+function fmtEta(sec) {
+  sec = Math.max(0, Math.round(Number(sec || 0)));
+  if (!sec) return '';
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  if (h) return h + ' 小时 ' + m + ' 分';
+  if (m) return m + ' 分 ' + s + ' 秒';
+  return s + ' 秒';
+}
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+async function api(path, opts) {
+  const res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts || {}));
+  let data = null;
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
+}
+
+// ---------------- 项目大厅与项目内子页面外壳 ----------------
+const PROJECTS = {
+  dl: {
+    icon: '📥', title: '下载中心', sub: 'TG 视频下载 + 网页链接解析下载（合并入口）', defaultSub: 'tg',
+    subs: [
+      { key: 'tg', label: 'TG 会话与找片', view: 'console', slot: 'slotDlTg' },
+      { key: 'links', label: '链接解析与下载', view: 'links', slot: 'slotDlLinks' },
+      { key: 'records', label: 'TG 下载记录', view: 'downloads', slot: 'slotDlRecords' },
+    ],
+  },
+  narratoai: {
+    icon: '🎬', title: 'NarratoAI', sub: 'NarratoAI 官方原生工作台（完整界面内嵌）', defaultSub: 'native', hideSubTabs: true,
+    subs: [
+      { key: 'native', label: 'NarratoAI 原生工作台', view: 'ai', slot: 'slotNaNative' },
+    ],
+  },
+  hypit: {
+    icon: '✨', title: 'Hypit', sub: '精编渲染引擎 · 参考爆款复刻（模式 A）', defaultSub: 'viral',
+    subs: [
+      { key: 'viral', label: '爆款复刻流水线（模式 A）', view: 'viral', slot: 'slotHypViral' },
+      { key: 'projects', label: 'Hypit 项目与构建', view: 'hypit_projects', slot: 'slotHypProjects' },
+    ],
+  },
+  media: {
+    icon: '🗂️', title: '媒体库', sub: '素材与成片统一仓库 · 预览 / 截取 / 转网页版', defaultSub: 'main', hideSubTabs: true,
+    subs: [
+      { key: 'main', label: '媒体库', view: 'media', slot: 'slotMediaMain' },
+    ],
+  },
+  settings: {
+    icon: '⚙️', title: '接口与设置', sub: '全局 LLM / TTS / ASR 接口配置与账号安全', defaultSub: 'ai',
+    subs: [
+      { key: 'ai', label: 'AI 接口配置', view: 'settings_ai', slot: 'slotSetAi' },
+      { key: 'sec', label: '账号与安全', view: 'settings_sec', slot: 'slotSetSec' },
+    ],
+  },
+};
+
+function initProjectShell() {
+  // 1. 把原有 DOM 节点按归属移动进对应插槽（appendChild 不丢失任何 id 和已绑定事件）
+  const moveInto = (el, slotId) => {
+    const slot = document.getElementById(slotId);
+    if (el && slot && el !== slot && !slot.contains(el)) {
+      slot.appendChild(el);
+      el.classList.remove('hidden');
+    }
+  };
+  moveInto($('#consoleView'), 'slotDlTg');
+  moveInto($('#linksView'), 'slotDlLinks');
+  moveInto($('#downloadsView'), 'slotDlRecords');
+  moveInto($('#mediaView'), 'slotMediaMain');
+
+  // TG 退出登录按钮已放在会话侧栏底部静态结构中
+  const loBtn = $('#logoutBtn');
+  if (loBtn) loBtn.textContent = '退出 Telegram 登录';
+
+  // 下载记录标题更明确为 TG 下载记录
+  const dlSpan = $('#downloadsView .section-title span');
+  if (dlSpan) dlSpan.textContent = 'TG 下载记录（链接下载记录见「链接解析与下载」）';
+
+  // 媒体库来源筛选胶囊
+  const mediaWrap = $('#mediaView .page-wrap');
+  if (mediaWrap) {
+    const fbar = document.createElement('div');
+    fbar.id = 'mediaFilterBar';
+    fbar.className = 'media-filter-bar';
+    const filters = [
+      ['all', '全部'], ['tg', 'TG 下载'], ['galaxy', '链接下载'], ['upload', '上传/截取'], ['output', 'AI 与复刻成品'],
+    ];
+    fbar.innerHTML = filters.map(([k, label]) => `<button data-mfilter="${k}" class="${k === 'all' ? 'active' : ''}">${label}</button>`).join('');
+    const firstCard = mediaWrap.querySelector('.card');
+    if (firstCard) mediaWrap.insertBefore(fbar, firstCard); else mediaWrap.appendChild(fbar);
+    fbar.querySelectorAll('[data-mfilter]').forEach(b => {
+      b.onclick = () => {
+        state.mediaFilter = b.dataset.mfilter;
+        fbar.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+        renderMedia();
+      };
+    });
+  }
+
+  // 拆分原 AI 复刻页：AI 接口配置 -> 接口与设置；表单+任务列表组合成可搬运的共享工作包
+  const aiCfgCard = $('#aiSaveCfgBtn') ? $('#aiSaveCfgBtn').closest('.card') : null;
+  moveInto(aiCfgCard, 'slotSetAi');
+
+  const formCard = $('#pipeStartBtn') ? $('#pipeStartBtn').closest('.card') : null;
+  const jobsList = $('#aiJobsList');
+  const jobsTitle = jobsList ? jobsList.previousElementSibling : null;
+  if (formCard && jobsList) {
+    const bundle = document.createElement('div');
+    bundle.id = 'pipeTaskBundle';
+    bundle.appendChild(formCard);
+    if (jobsTitle && jobsTitle.classList.contains('section-title')) bundle.appendChild(jobsTitle);
+    bundle.appendChild(jobsList);
+    $('#slotHypViral').appendChild(bundle); // 先挂载进文档，初始归属 Hypit 模式 A
+
+    // 隐藏原模式下拉行，由所在项目自动锁定模式
+    const modeRow = $('#pipeMode') ? $('#pipeMode').closest('.form-row') : null;
+    if (modeRow) modeRow.classList.add('hidden');
+    const banner = document.createElement('div');
+    banner.id = 'pipeLockBanner';
+    banner.className = 'pipe-lock-banner';
+    formCard.insertBefore(banner, formCard.firstChild);
+
+    if (jobsTitle && jobsTitle.classList.contains('section-title')) {
+      jobsTitle.innerHTML = '<span id="aiJobsFilterLabel">流水线任务</span> <button id="pipeShowAllBtn" style="margin-left:8px;padding:4px 12px;font-size:12px">查看全部队列任务</button>';
+      $('#pipeShowAllBtn').onclick = () => {
+        state.pipeTaskShowAll = !state.pipeTaskShowAll;
+        $('#pipeShowAllBtn').textContent = state.pipeTaskShowAll ? '只看当前项目模式' : '查看全部队列任务';
+        renderAIPipeJobs();
+      };
+    }
+  }
+
+  // 原 AI 剪辑页的 Hypit 项目卡片移入 Hypit 项目页（NarratoAI 已改为自研工作台界面，不再内嵌 iframe）
+  const hyProjs = $('#hypitProjects');
+  const hyCard = hyProjs ? hyProjs.closest('.card') : null;
+  moveInto(hyCard, 'slotHypProjects');
+
+  // 顶栏与返回按钮
+  $('#brandHome').onclick = () => goHome();
+  $('#backHomeBtn').onclick = () => goHome();
+  $('#topHomeBtn').onclick = () => goHome();
+  $('#topSettingsBtn').onclick = () => openProject('settings', 'ai');
+  $('#homeRefreshBtn').onclick = () => refreshHomeCards(true);
+  $('#secOpenPwBtn').onclick = () => $('#changePwBtn').click();
+
+  // 项目卡片点击与快捷子页按钮
+  document.querySelectorAll('[data-open-proj]').forEach(card => {
+    card.onclick = () => openProject(card.dataset.openProj);
+  });
+  document.querySelectorAll('[data-quick-proj]').forEach(b => {
+    b.onclick = (e) => { e.stopPropagation(); openProject(b.dataset.quickProj, b.dataset.quickSub); };
+  });
+  const upQuick = $('#homeUploadQuickBtn');
+  if (upQuick) upQuick.onclick = (e) => {
+    e.stopPropagation();
+    openProject('media', 'main');
+    setTimeout(() => $('#mediaUploadInput').click(), 80);
+  };
+
+  // 从地址栏 hash 恢复初始位置（默认进项目大厅）
+  const parsed = parseShellHash(location.hash);
+  state.project = parsed.proj || 'home';
+  state.subView = parsed.sub || (state.project !== 'home' ? PROJECTS[state.project].defaultSub : '');
+  const sub = state.project !== 'home' && PROJECTS[state.project] && (PROJECTS[state.project].subs.find(s => s.key === state.subView) || PROJECTS[state.project].subs[0]);
+  state.view = sub ? sub.view : 'home';
+
+  window.addEventListener('popstate', () => {
+    const p = parseShellHash(location.hash);
+    state.project = p.proj || 'home';
+    state.subView = p.sub || (state.project !== 'home' && PROJECTS[state.project] ? PROJECTS[state.project].defaultSub : '');
+    applyShellView();
+  });
+}
+
+function hashForShell(proj, sub) {
+  if (!proj || proj === 'home') return '#/home';
+  return '#/' + proj + (sub ? '/' + sub : '');
+}
+
+function parseShellHash(h) {
+  const m = String(h || '').replace(/^#\/?/, '').split('/').filter(Boolean);
+  const proj = m[0] || 'home';
+  if (proj === 'home' || !PROJECTS[proj]) return { proj: 'home', sub: '' };
+  return { proj, sub: m[1] || PROJECTS[proj].defaultSub };
+}
+
+function syncHash(push) {
+  const h = hashForShell(state.project, state.subView);
+  try {
+    if (location.hash !== h) {
+      if (push) history.pushState(null, '', h); else history.replaceState(null, '', h);
+    }
+  } catch (e) {}
+}
+
+function openProject(projKey, subKey, push = true) {
+  if (!PROJECTS[projKey]) projKey = 'dl';
+  const proj = PROJECTS[projKey];
+  const sub = proj.subs.find(s => s.key === subKey) || proj.subs.find(s => s.key === proj.defaultSub) || proj.subs[0];
+  state.project = projKey;
+  state.subView = sub.key;
+  state.view = sub.view;
+  applyShellView();
+  syncHash(push);
+}
+
+function goHome(push = true) {
+  state.project = 'home';
+  state.subView = '';
+  state.view = 'home';
+  state._appliedShellKey = '';
+  applyShellView();
+  syncHash(push);
+}
+
+function enterPipeWorkspace(mode, slotId) {
+  const bundle = $('#pipeTaskBundle');
+  const slot = document.getElementById(slotId);
+  if (bundle && slot && bundle.parentElement !== slot) slot.appendChild(bundle);
+  const modeSel = $('#pipeMode');
+  if (modeSel) modeSel.value = mode;
+  if (typeof togglePipeFields === 'function') togglePipeFields();
+  state.pipeTaskFilter = mode;
+  state.pipeTaskShowAll = false;
+  const showBtn = $('#pipeShowAllBtn');
+  if (showBtn) showBtn.textContent = '查看全部队列任务';
+  const banner = $('#pipeLockBanner');
+  if (banner) {
+    banner.innerHTML = mode === 'reference'
+      ? '🧪 <b>模式 A · 参考爆款复刻</b>（faster-whisper 提取文案 → 可选 LLM 仿写 → TTS 配音 → 画面匹配 → Hypit 精编渲染）'
+      : '🎬 <b>模式 B · NarratoAI 解说</b>（LLM 写文案或手动粘贴 → AI 配音 → NarratoAI 解说/原声混排剪辑出片）';
+  }
+  if (typeof refreshAIPipeJobs === 'function') refreshAIPipeJobs();
+}
+
+function applyShellView() {
+  const homeEl = $('#homeView');
+  const shellEl = $('#projectShellView');
+  if (!homeEl || !shellEl) return;
+  const ready = state.status && state.status.auth_state === 'authorizationStateReady';
+  if (!ready) {
+    homeEl.classList.add('hidden');
+    shellEl.classList.add('hidden');
+    return;
+  }
+  if (!state.project || state.project === 'home') {
+    shellEl.classList.add('hidden');
+    homeEl.classList.remove('hidden');
+    document.querySelectorAll('#mainNav button').forEach(b => b.classList.remove('active'));
+    $('#topHomeBtn') && $('#topHomeBtn').classList.add('active');
+    refreshHomeCards(false);
+    return;
+  }
+  const proj = PROJECTS[state.project];
+  if (!proj) { goHome(false); return; }
+  homeEl.classList.add('hidden');
+  shellEl.classList.remove('hidden');
+
+  const sub = proj.subs.find(s => s.key === state.subView) || proj.subs[0];
+  state.subView = sub.key;
+  state.view = sub.view; // 同步为兼容旧逻辑的 key（如 console/links/downloads/viral/media）
+
+  // 显示对应插槽，隐藏其余插槽（原有顶层 section 内部移动后不再单独隐藏）
+  document.querySelectorAll('#projectSlots .pslot').forEach(el => {
+    const match = el.dataset.proj === state.project && el.dataset.sub === sub.key;
+    el.classList.toggle('hidden', !match);
+  });
+
+  const key = state.project + '/' + sub.key;
+  if (state._appliedShellKey !== key) {
+    state._appliedShellKey = key;
+    $('#projBarIco').textContent = proj.icon;
+    $('#projBarTitle').textContent = proj.title;
+    $('#projBarSub').textContent = proj.sub;
+
+    // 胶囊子标签栏（只有一个子页时隐藏）
+    const bar = $('#subTabBar');
+    bar.classList.toggle('hidden', !!proj.hideSubTabs || proj.subs.length <= 1);
+    bar.innerHTML = proj.subs.map(s => `<button data-subkey="${esc(s.key)}" class="${s.key === sub.key ? 'active' : ''}">${esc(s.label)}</button>`).join('');
+    bar.querySelectorAll('button[data-subkey]').forEach(b => {
+      b.onclick = () => openProject(state.project, b.dataset.subkey);
+    });
+    $('#topHomeBtn') && $('#topHomeBtn').classList.remove('active');
+
+    // 进入子页的挂载与按需加载
+    if (state.project === 'hypit' && sub.key === 'viral') {
+      enterPipeWorkspace('reference', 'slotHypViral');
+      refreshMedia(); refreshAIConfig();
+    } else if (sub.view === 'ai') {
+      const f = $('#narratoaiFrame');
+      if (f && !f.getAttribute('src')) f.src = f.dataset.src || '/narratoai/?embed=true';
+      refreshMedia();
+    } else if (sub.view === 'downloads') {
+      refreshDownloads();
+    } else if (sub.view === 'links') {
+      refreshLinkDownloads();
+    } else if (sub.view === 'media') {
+      refreshMedia();
+    } else if (sub.view === 'hypit_projects') {
+      refreshMedia().then(refreshHypit);
+      refreshHypit();
+    } else if (state.project === 'dl' && sub.key === 'tg' && !state.chats.length) {
+      api('/api/chats').then(r => { state.chats = r.chats || []; state.chatsLoading = !!r.loading; renderChatList(); }).catch(() => {});
+    }
+  }
+}
+
+let _homeFetchAt = 0;
+function refreshHomeCards(forceFetch) {
+  if (state.project !== 'home') return;
+  const now = Date.now();
+  if (forceFetch || now - _homeFetchAt > 5000) {
+    _homeFetchAt = now;
+    Promise.all([
+      api('/api/ai/jobs').catch(() => ({ items: state.aiJobs || [] })),
+      api('/api/media/list').catch(() => ({ items: state.media || [] })),
+    ]).then(([j, m]) => {
+      state.aiJobs = j.items || [];
+      state.media = m.items || [];
+      renderHomeStatsDom();
+    });
+  }
+  renderHomeStatsDom();
+}
+
+function renderHomeStatsDom() {
+  const s = state.status || {};
+  const tgOk = s.auth_state === 'authorizationStateReady';
+  const tgName = (s.me && s.me.first_name) || '已登录';
+  const stripTg = $('#stripTg');
+  if (stripTg) stripTg.textContent = tgOk ? `TG 已登录：${tgName}` : `TG 未登录（可在下载中心登录）`;
+
+  const dlActive = (state.downloads || []).filter(d => d.status === 'queued' || d.status === 'downloading' || d.status === 'running').length;
+  const lkActive = (state.linkDownloads || []).filter(d => d.status === 'queued' || d.status === 'downloading' || d.status === 'running').length;
+  const jobs = state.aiJobs || [];
+  const naRun = jobs.filter(j => j.mode === 'narratoai' && (j.status === 'running' || j.status === 'queued')).length;
+  const hyRun = jobs.filter(j => j.mode === 'reference' && (j.status === 'running' || j.status === 'queued')).length;
+  const stripDisk = $('#stripDisk');
+  if (stripDisk) stripDisk.textContent = `下载中任务：${dlActive + lkActive} 个 ｜ AI 流水线活跃：${naRun + hyRun} 个 ｜ 媒体素材：${(state.media || []).length} 个`;
+
+  const setTxt = (id, txt, cls) => { const el = $(id); if (el) { el.textContent = txt; if (cls) el.style.color = cls; } };
+  const dlEl = $('#homeStatus_dl');
+  if (dlEl) dlEl.innerHTML = `<span style="color:${tgOk ? '#34d399' : '#fbbf24'}">${tgOk ? '● TG 已连接：' + esc(tgName) : '● TG 未登录'}</span> · 下载中 ${dlActive + lkActive} 个 · 记录 <span id="dlCount">${(state.downloads || []).length}</span>`;
+  setTxt('#homeStatus_narratoai', `● 原生服务运行中 · 解说任务活跃 ${naRun} 个`, '#c4b5fd');
+  setTxt('#homeStatus_hypit', `● 本地 Runtime 就绪 · 复刻任务活跃 ${hyRun} 个`, '#f9a8d4');
+  setTxt('#homeStatus_media', `● 媒体库共 ${(state.media || []).length} 个素材`, '#fbbf24');
+  const aiCfgDone = !!($('#aiLlmModel') && $('#aiLlmModel').value);
+  setTxt('#homeStatus_settings', aiCfgDone ? '● 已读取接口配置（LLM 已填写）' : '● 点击配置 LLM 写文案 / TTS 配音接口', '#94a3b8');
+}
+
+initProjectShell();
+
+// ---------------- status & auth ----------------
+async function refreshStatus() {
+  try {
+    const s = await api('/api/status');
+    state.status = s;
+    renderStatus();
+  } catch (e) {
+    $('#statusPill').textContent = '服务未连接';
+    $('#statusPill').className = 'pill err';
+  }
+}
+
+function renderStatus() {
+  const s = state.status;
+  if (!s) return;
+  const pill = $('#statusPill');
+  const st = s.auth_state || '';
+  if (st === 'authorizationStateReady') {
+    const name = s.me ? (s.me.first_name + (s.me.username ? ' @' + s.me.username : '')) : '已登录';
+    pill.textContent = '已登录：' + name;
+    pill.className = 'pill ok';
+    $('#loginView').classList.add('hidden');
+    $('#mainNav').classList.remove('hidden');
+    $('#logoutBtn').classList.remove('hidden');
+    showView(state.view);
+    if (!s.chats_loaded && !s.chats_loading) {
+      api('/api/chats?refresh=1').then(loadChats).catch(() => {});
+    }
+    if (s.chats_loaded && !state.chats.length) loadChats();
+  } else {
+    pill.textContent = authLabel(st);
+    pill.className = 'pill warn';
+    $('#loginView').classList.remove('hidden');
+    $('#consoleView').classList.add('hidden');
+    $('#downloadsView').classList.add('hidden');
+    $('#linksView').classList.add('hidden');
+    $('#mediaView').classList.add('hidden');
+    $('#viralView').classList.add('hidden');
+    $('#aiView').classList.add('hidden');
+    $('#homeView').classList.add('hidden');
+    $('#projectShellView').classList.add('hidden');
+    $('#mainNav').classList.add('hidden');
+    renderLogin(s);
+  }
+}
+
+function showView(v) {
+  applyShellView();
+}
+
+function setView(v) {
+  const map = {
+    home: ['home', null],
+    console: ['dl', 'tg'],
+    links: ['dl', 'links'],
+    downloads: ['dl', 'records'],
+    media: ['media', 'main'],
+    viral: ['hypit', 'viral'],
+    ai: ['narratoai', 'native'],
+    hypit: ['hypit', 'projects'],
+    settings: ['settings', 'ai'],
+  };
+  const target = map[v] || ['home', null];
+  if (target[0] === 'home') goHome();
+  else openProject(target[0], target[1]);
+}
+
+function authLabel(st) {
+  const map = {
+    '': '连接中…',
+    'authorizationStateWaitTdlibParameters': '等待填写 API 凭据',
+    'authorizationStateWaitPhoneNumber': '等待登录',
+    'authorizationStateWaitCode': '等待验证码',
+    'authorizationStateWaitPassword': '等待两步验证密码',
+    'authorizationStateWaitOtherDeviceConfirmation': '等待扫码确认',
+    'authorizationStateWaitRegistration': '等待注册',
+    'authorizationStateWaitEmailAddress': '等待邮箱验证',
+    'authorizationStateWaitEmailCode': '等待邮箱验证码',
+    'authorizationStateLoggingOut': '正在退出…',
+    'authorizationStateClosing': '正在关闭…',
+    'authorizationStateClosed': '已关闭',
+  };
+  return map[st] || st || '未知状态';
+}
+
+function renderLogin(s) {
+  const st = s.auth_state || '';
+  $('#authStateText').textContent = authLabel(st) + (s.connection ? '（网络：' + s.connection.replace('connectionState', '') + '）' : '');
+  if (s.configured) {
+    if (document.activeElement !== $('#apiId')) $('#apiId').value = s.api_id || '';
+    $('#apiHash').placeholder = '已保存（留空保持不变）';
+    $('#configHint').textContent = 'API 凭据已保存（api_id=' + s.api_id + '）。如需更换可重新填写后保存。';
+  }
+  const showPhone = st === 'authorizationStateWaitPhoneNumber';
+  $('#phoneForm').classList.toggle('hidden', !showPhone);
+  $('#qrSection').classList.toggle('hidden', !showPhone);
+  $('#codeForm').classList.toggle('hidden', st !== 'authorizationStateWaitCode');
+  $('#passwordForm').classList.toggle('hidden', st !== 'authorizationStateWaitPassword');
+
+  if (st === 'authorizationStateWaitCode') {
+    const info = s.auth_info && s.auth_info.code_info ? s.auth_info.code_info : {};
+    const t = info.type ? info.type['@type'] : '';
+    $('#codeInfo').textContent = '验证码已发送到：' + (info.phone_number || '你的 Telegram') + (t ? '（方式：' + t.replace('authenticationCodeType', '') + '）' : '');
+  }
+  if (st === 'authorizationStateWaitPassword') {
+    $('#pwHint').textContent = '提示：' + ((s.auth_info && s.auth_info.password_hint) || '（无提示）');
+  }
+  if (st === 'authorizationStateWaitOtherDeviceConfirmation') {
+    const link = (s.auth_info && s.auth_info.link) || '';
+    if (link && link !== state.lastLink) {
+      state.lastLink = link;
+      $('#qrBox').classList.remove('hidden');
+      $('#qrImg').src = '/api/qr.svg?t=' + encodeURIComponent(link);
+    }
+  } else {
+    state.lastLink = '';
+    $('#qrBox').classList.add('hidden');
+  }
+  if (st === 'authorizationStateWaitPhoneNumber' && state.lastAuthState !== st) {
+    // 刚进入手机号输入页，给出提示
+  }
+  state.lastAuthState = st;
+}
+
+$('#saveConfigBtn').onclick = async () => {
+  const msg = $('#loginMsg');
+  msg.textContent = ''; msg.className = 'msg';
+  try {
+    const body = { api_id: Number($('#apiId').value), api_hash: $('#apiHash').value.trim() };
+    if (!body.api_id) throw new Error('请填写 api_id');
+    if (!body.api_hash && !(state.status && state.status.configured)) throw new Error('请填写 api_hash');
+    await api('/api/config', { method: 'POST', body: JSON.stringify(body) });
+    $('#apiHash').value = '';
+    msg.textContent = '凭据已保存 ✅'; msg.className = 'msg ok';
+    refreshStatus();
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+};
+
+$('#sendPhoneBtn').onclick = async () => {
+  const msg = $('#loginMsg'); msg.textContent = ''; msg.className = 'msg';
+  try {
+    await api('/api/auth/phone', { method: 'POST', body: JSON.stringify({ phone_number: $('#phoneInput').value.trim() }) });
+    msg.textContent = '验证码已请求，请查看 Telegram'; msg.className = 'msg ok';
+    refreshStatus();
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+};
+
+$('#sendCodeBtn').onclick = async () => {
+  const msg = $('#loginMsg'); msg.textContent = ''; msg.className = 'msg';
+  try {
+    await api('/api/auth/code', { method: 'POST', body: JSON.stringify({ code: $('#codeInput').value.trim() }) });
+    msg.textContent = '验证码已提交'; msg.className = 'msg ok';
+    refreshStatus();
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+};
+
+$('#sendPasswordBtn').onclick = async () => {
+  const msg = $('#loginMsg'); msg.textContent = ''; msg.className = 'msg';
+  try {
+    await api('/api/auth/password', { method: 'POST', body: JSON.stringify({ password: $('#passwordInput').value }) });
+    msg.textContent = '密码已提交'; msg.className = 'msg ok';
+    refreshStatus();
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+};
+
+$('#qrBtn').onclick = async () => {
+  const msg = $('#loginMsg'); msg.textContent = ''; msg.className = 'msg';
+  try {
+    await api('/api/auth/qr', { method: 'POST', body: JSON.stringify({}) });
+    msg.textContent = '已生成二维码，请用手机 Telegram 扫码确认'; msg.className = 'msg ok';
+    refreshStatus();
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+};
+
+$('#switchPhoneBtn').onclick = async () => {
+  const msg = $('#loginMsg'); msg.textContent = ''; msg.className = 'msg';
+  try {
+    await api('/api/auth/phone_mode', { method: 'POST', body: JSON.stringify({}) });
+    msg.textContent = '正在重置登录状态并切换为手机号登录，稍等几秒…'; msg.className = 'msg ok';
+    toast('正在切换为手机号登录…');
+    setTimeout(refreshStatus, 2500);
+    setTimeout(refreshStatus, 4500);
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+};
+
+$('#logoutBtn').onclick = async () => {
+  if (!confirm('确定要退出当前 Telegram 账号登录吗？（本地下载记录和规则会保留）')) return;
+  try {
+    await api('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+    toast('已退出登录');
+    state.chats = []; state.currentChat = null; state.videos = [];
+    refreshStatus();
+  } catch (e) { toast('退出失败：' + e.message); }
+};
+
+// ---------------- chats ----------------
+async function loadChats() {
+  try {
+    const res = await api('/api/chats');
+    state.chats = res.chats || [];
+    state.chatsLoading = res.loading;
+    renderChatList();
+    if (!res.loaded && !res.loading) {
+      // 还没加载过，触发一次
+      const r2 = await api('/api/chats?refresh=1');
+      state.chatsLoading = r2.loading;
+    }
+  } catch (e) { console.error(e); }
+}
+
+function renderChatList() {
+  const kw = ($('#chatSearch').value || '').trim().toLowerCase();
+  const kind = $('#kindFilter').value;
+  const list = state.chats.filter(c => {
+    if (kind !== 'all' && c.kind !== kind) return false;
+    if (kw && !(c.title || '').toLowerCase().includes(kw) && !(c.username || '').toLowerCase().includes(kw)) return false;
+    return true;
+  });
+  const el = $('#chatList');
+  if (state.status && state.status.chats_loading) {
+    el.innerHTML = '<div class="empty" style="padding:30px">正在加载会话列表…</div>';
+    return;
+  }
+  if (!list.length) {
+    el.innerHTML = '<div class="empty" style="padding:30px">没有匹配的会话</div>';
+    return;
+  }
+  el.innerHTML = list.map(c => {
+    const active = state.currentChat && state.currentChat.id === c.id ? ' active' : '';
+    const kindLabel = { channel: '频道', bot: '机器人', group: '群组', private: '私聊' }[c.kind] || c.kind;
+    return `<div class="chat-item${active}" data-id="${c.id}">
+      <div class="t">${esc(c.title || ('chat ' + c.id))}</div>
+      <div class="s">
+        <span class="badge ${esc(c.kind)}">${kindLabel}</span>
+        ${c.username ? '<span>@' + esc(c.username) + '</span>' : ''}
+        ${c.protected ? '<span class="badge warn">禁止保存</span>' : ''}
+        ${c.unread ? '<span class="badge">' + c.unread + ' 未读</span>' : ''}
+        <span>${fmtTime(c.last_date)}</span>
+      </div>
+    </div>`;
+  }).join('');
+  el.querySelectorAll('.chat-item').forEach(node => {
+    node.onclick = () => selectChat(Number(node.dataset.id));
+  });
+}
+
+$('#chatSearch').oninput = renderChatList;
+$('#kindFilter').onchange = renderChatList;
+$('#refreshChatsBtn').onclick = async () => {
+  toast('正在刷新会话列表…');
+  try { const r = await api('/api/chats?refresh=1'); state.chatsLoading = r.loading; renderChatList(); } catch (e) { toast(e.message); }
+};
+
+function selectChat(id) {
+  const c = state.chats.find(x => x.id === id);
+  if (!c) return;
+  state.currentChat = c;
+  state.chatTab = c.kind === 'bot' ? 'chat' : 'history';
+  state.chatMessages = [];
+  state.chatMessageMap = {};
+  state.chatBeforeId = 0;
+  state.chatHasMore = false;
+  state.chatDraft = '';
+  state.videos = [];
+  state.videosCursor = 0;
+  state.hasMore = false;
+  state.searchQuery = '';
+  state.selected = new Set();
+  state.editingRuleId = null;
+  renderChatList();
+  renderMain();
+  loadVideos(true);
+  loadRules();
+}
+
+function renderMain() {
+  const c = state.currentChat;
+  const main = $('#mainContent');
+  if (!c) {
+    main.innerHTML = '<div class="empty">从左边选择一个频道或机器人开始～</div>';
+    return;
+  }
+  const kindLabel = { channel: '频道', bot: '机器人', group: '群组', private: '私聊' }[c.kind] || c.kind;
+  main.innerHTML = `
+    <div class="chat-header">
+      <h2>${esc(c.title || ('chat ' + c.id))}</h2>
+      <span class="badge ${esc(c.kind)}">${kindLabel}</span>
+      ${c.username ? '<span class="badge">@' + esc(c.username) + '</span>' : ''}
+      ${c.protected ? '<span class="badge warn">该会话开启了内容保护，可能无法下载</span>' : ''}
+      <span class="badge">ID ${c.id}</span>
+    </div>
+    <div class="form-row" style="margin-bottom:10px">
+      <input id="chatSendInput" type="text" value="${esc(state.chatDraft || '')}" placeholder="${c.kind === 'bot' ? '给机器人发关键词/指令（回复会显示在下方聊天记录里）…' : '给当前会话发送消息…'}" style="flex:1">
+      <button id="chatSendBtn" class="primary">发送</button>
+    </div>
+    <div class="tabs">
+      <button data-tab="history" class="${state.chatTab === 'history' ? 'active' : ''}">历史视频</button>
+      <button data-tab="chat" class="${state.chatTab === 'chat' ? 'active' : ''}">聊天记录</button>
+      <button data-tab="rules" class="${state.chatTab === 'rules' ? 'active' : ''}">自动追新规则</button>
+    </div>
+    <div id="tabBody"></div>
+  `;
+  main.querySelectorAll('.tabs button').forEach(b => {
+    b.onclick = () => {
+      const inp = $('#chatSendInput');
+      state.chatDraft = inp ? inp.value : '';
+      state.chatTab = b.dataset.tab;
+      renderMain();
+    };
+  });
+  const sendBtn = $('#chatSendBtn');
+  const sendInput = $('#chatSendInput');
+  if (sendBtn && sendInput) {
+    sendBtn.onclick = () => sendChatMessage();
+    sendInput.onkeydown = (e) => { if (e.key === 'Enter') sendChatMessage(); };
+  }
+  if (state.chatTab === 'history') renderVideos();
+  else if (state.chatTab === 'chat') renderChatTab();
+  else renderRules();
+}
+
+async function sendChatMessage() {
+  const c = state.currentChat;
+  const input = $('#chatSendInput');
+  if (!c || !input) return;
+  const text = (input.value || '').trim();
+  if (!text) { toast('请输入要发送的关键词或消息'); return; }
+  const btn = $('#chatSendBtn');
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/api/chats/${c.id}/send_message`, { method: 'POST', body: JSON.stringify({ text }) });
+    input.value = '';
+    state.chatDraft = '';
+    // 发送后自动切到「聊天记录」页，立刻能看到自己发的消息和机器人的回复
+    state.chatTab = 'chat';
+    renderMain();
+    toast('消息已发送，正在接收对方回复…');
+    const doReload = () => {
+      if (state.currentChat && state.currentChat.id === c.id && state.chatTab === 'chat') {
+        loadChatMessages(true, true);
+      }
+    };
+    setTimeout(doReload, 800);
+    setTimeout(doReload, 2000);
+    setTimeout(doReload, 4000);
+    setTimeout(doReload, 7000);
+    setTimeout(doReload, 11000);
+    // 顺带刷新一次视频列表，这样如果回复的是视频，历史视频页也能同步看到
+    setTimeout(() => { if (state.currentChat && state.currentChat.id === c.id) loadVideos(true); }, 4000);
+  } catch (e) {
+    toast('发送失败：' + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderChatTab() {
+  const body = $('#tabBody');
+  if (!body) return;
+  body.innerHTML = `
+    <div class="form-row" style="margin-bottom:8px;align-items:center">
+      <button id="chatRefreshBtn">🔄 刷新对话</button>
+      <label class="check" style="margin-left:6px"><input type="checkbox" id="chatAutoCb" ${state.chatAutoRefresh ? 'checked' : ''}> 自动接收新回复（每4秒）</label>
+      <span class="hint" style="margin:0">提示：机器人发的文字提示、菜单按钮都会显示在下面，按钮可以直接点</span>
+    </div>
+    <div id="chatMsgBox" style="max-height:560px;overflow-y:auto;padding:12px;border:1px solid var(--line);border-radius:10px;background:rgba(2,6,23,.35);display:flex;flex-direction:column;gap:10px"></div>
+  `;
+  $('#chatRefreshBtn').onclick = () => { loadChatMessages(true, false); loadVideos(true); };
+  $('#chatAutoCb').onchange = (e) => { state.chatAutoRefresh = e.target.checked; };
+  renderChatBubbles();
+  loadChatMessages(true, false);
+}
+
+async function loadChatMessages(reset, quiet) {
+  if (!state.currentChat || state.chatTab !== 'chat') return;
+  const cid = state.currentChat.id;
+  const before = reset ? 0 : state.chatBeforeId;
+  if (!quiet && reset && !Object.keys(state.chatMessageMap).length) {
+    const box = $('#chatMsgBox');
+    if (box) box.innerHTML = '<div class="hint" style="text-align:center;padding:16px">正在加载聊天记录…</div>';
+  }
+  try {
+    const res = await api(`/api/chats/${cid}/messages?before_id=${before}&limit=30`);
+    if (!state.currentChat || state.currentChat.id !== cid) return;
+    const hadBefore = Object.keys(state.chatMessageMap).length;
+    for (const m of (res.items || [])) {
+      if (m && m.message_id) state.chatMessageMap[m.message_id] = m;
+    }
+    state.chatMessages = Object.values(state.chatMessageMap).sort((a, b) => a.message_id - b.message_id);
+    state.chatBeforeId = state.chatMessages.length ? state.chatMessages[0].message_id : 0;
+    if (!quiet || hadBefore === 0) state.chatHasMore = !!res.has_more;
+    renderChatBubbles(reset ? !quiet : true, !!quiet);
+  } catch (e) {
+    if (!quiet) {
+      const box = $('#chatMsgBox');
+      if (box) box.innerHTML = `<div class="msg err">加载失败：${esc(e.message)}</div>`;
+    }
+  }
+}
+
+function loadOlderChatMessages() {
+  if (!state.currentChat || !state.chatBeforeId) return;
+  const box = $('#chatMsgBox');
+  const prevHeight = box ? box.scrollHeight : 0;
+  const before = state.chatBeforeId;
+  api(`/api/chats/${state.currentChat.id}/messages?before_id=${before}&limit=30`).then(res => {
+    if (!state.currentChat) return;
+    for (const m of (res.items || [])) {
+      if (m && m.message_id) state.chatMessageMap[m.message_id] = m;
+    }
+    state.chatMessages = Object.values(state.chatMessageMap).sort((a, b) => a.message_id - b.message_id);
+    state.chatBeforeId = state.chatMessages.length ? state.chatMessages[0].message_id : 0;
+    state.chatHasMore = !!res.has_more;
+    renderChatBubbles(false, true);
+    const b2 = $('#chatMsgBox');
+    if (b2) b2.scrollTop = b2.scrollHeight - prevHeight + (b2.dataset.oldScrollTop ? Number(b2.dataset.oldScrollTop) : 0);
+  }).catch(e => toast(e.message));
+}
+
+function renderChatText(m) {
+  const segs = m.segments;
+  const curUser = ((state.currentChat && state.currentChat.username) || '').toLowerCase();
+  if (Array.isArray(segs) && segs.length) {
+    return segs.map(s => {
+      const u = String(s.url || '');
+      if (s.type === 'link' && (/^https?:\/\//i.test(u) || /^tg:\/\//i.test(u))) {
+        const dm = u.match(/^https?:\/\/t\.me\/([^/?#]+)\?start=([^&#]+)/i);
+        if (dm && curUser && dm[1].toLowerCase() === curUser) {
+          return `<a href="${esc(u)}" class="tg-deeplink" data-param="${esc(decodeURIComponent(dm[2]))}" data-label="${esc(s.text)}" title="点击直接向机器人请求该内容（不跳出网页）" style="color:#60a5fa;text-decoration:underline;word-break:break-all;cursor:pointer">${esc(s.text)}</a>`;
+        }
+        return `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;text-decoration:underline;word-break:break-all">${esc(s.text)}</a>`;
+      }
+      return esc(s.text);
+    }).join('');
+  }
+  return esc(m.text);
+}
+
+async function sendBotDeepLink(param, label) {
+  if (!state.currentChat || !param) return;
+  const cid = state.currentChat.id;
+  try {
+    await api(`/api/chats/${cid}/send_message`, {
+      method: 'POST',
+      body: JSON.stringify({ text: '/start ' + param }),
+    });
+    toast('已向机器人发送请求：' + (label || param) + '，等待它发视频…');
+    const reload = () => {
+      if (state.currentChat && state.currentChat.id === cid && state.chatTab === 'chat') loadChatMessages(true, true);
+    };
+    setTimeout(reload, 900);
+    setTimeout(reload, 2200);
+    setTimeout(reload, 4500);
+    setTimeout(reload, 8000);
+    setTimeout(() => { if (state.currentChat && state.currentChat.id === cid) loadVideos(true); }, 3500);
+  } catch (e) {
+    toast('请求失败：' + e.message);
+  }
+}
+
+function renderChatBubbles(forceBottom, quiet) {
+  const box = $('#chatMsgBox');
+  if (!box) return;
+  const c = state.currentChat;
+  const prevTop = box.scrollTop;
+  const prevHeight = box.scrollHeight;
+  const nearBottom = (prevHeight - prevTop - box.clientHeight) < 90;
+  const items = state.chatMessages;
+  if (!items.length && !box.dataset.loading) {
+    box.innerHTML = '<div class="hint" style="text-align:center;padding:20px">还没有聊天记录～在上面的输入框发条消息试试</div>';
+  } else if (items.length) {
+    let html = state.chatHasMore ? `<div style="text-align:center"><button id="chatLoadOlderBtn">↑ 加载更早的消息</button></div>` : '';
+    html += items.map(m => {
+      const align = m.outgoing ? 'flex-end' : 'flex-start';
+      const bg = m.outgoing ? 'rgba(99,102,241,.28)' : 'rgba(30,41,59,.9)';
+      const who = m.outgoing ? '我' : esc((c && c.title) || '对方');
+      const timeStr = m.date ? new Date(m.date * 1000).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+      let inner = `<div class="hint" style="font-size:11px;margin:0 0 4px">${who} · ${timeStr}</div>`;
+      if (m.text) inner += `<div style="white-space:pre-wrap;font-size:14px;line-height:1.5;word-break:break-word">${renderChatText(m)}</div>`;
+      if (m.media) {
+        const md = m.media;
+        inner += `<div style="margin-top:${m.text ? '8' : '2'}px;padding:8px 10px;border-radius:8px;background:rgba(15,23,42,.7);border:1px solid var(--line);font-size:12px">
+          🎬 ${esc(md.file_name || '视频')} <span class="hint">${fmtSize(md.size || 0)}${md.duration ? ' · ' + md.duration + 's' : ''}</span>
+          <div style="margin-top:6px"><button data-cm-dl="${m.message_id}" class="primary">⬇ 下载这个视频</button></div>
+        </div>`;
+      }
+      if (m.buttons && m.buttons.length) {
+        inner += `<div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">`;
+        m.buttons.forEach(row => {
+          inner += `<div style="display:flex;flex-wrap:wrap;gap:5px">`;
+          row.forEach(b => {
+            if (b.kind === 'callback' && b.data) {
+              inner += `<button data-cm-btn="${m.message_id}" data-cm-data="${esc(b.data)}" style="padding:5px 11px;font-size:12px">🔘 ${esc(b.text)}</button>`;
+            } else if (b.kind === 'url' && b.url) {
+              inner += `<a href="${esc(b.url)}" target="_blank" rel="noopener" style="text-decoration:none"><button style="padding:5px 11px;font-size:12px">🔗 ${esc(b.text)}</button></a>`;
+            } else {
+              inner += `<span class="badge">${esc(b.text)}</span>`;
+            }
+          });
+          inner += `</div>`;
+        });
+        inner += `</div>`;
+      }
+      return `<div style="display:flex;justify-content:${align}"><div style="max-width:84%;min-width:120px;padding:9px 12px;border-radius:12px;background:${bg};border:1px solid var(--line)">${inner}</div></div>`;
+    }).join('');
+    box.innerHTML = html;
+  }
+  const olderBtn = $('#chatLoadOlderBtn');
+  if (olderBtn) olderBtn.onclick = () => { box.dataset.oldScrollTop = String(box.scrollTop); loadOlderChatMessages(); };
+
+  box.querySelectorAll('[data-cm-btn]').forEach(b => {
+    b.onclick = () => clickInlineBtn(Number(b.dataset.cmBtn), b.dataset.cmData, b);
+  });
+  box.querySelectorAll('[data-cm-dl]').forEach(b => {
+    b.onclick = () => downloadChatMedia(Number(b.dataset.cmDl), b);
+  });
+  box.querySelectorAll('a.tg-deeplink').forEach(a => {
+    a.onclick = (e) => {
+      e.preventDefault();
+      sendBotDeepLink(a.dataset.param, a.dataset.label);
+    };
+  });
+
+  if (forceBottom || nearBottom) {
+    box.scrollTop = box.scrollHeight;
+  } else {
+    box.scrollTop = prevTop;
+  }
+}
+
+async function clickInlineBtn(messageId, dataB64, btnEl) {
+  if (!state.currentChat) return;
+  const cid = state.currentChat.id;
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const res = await api(`/api/chats/${cid}/click_button`, {
+      method: 'POST',
+      body: JSON.stringify({ message_id: messageId, data: dataB64 }),
+    });
+    const tip = res.answer_text || '已点击按钮';
+    if (res.show_alert || res.answer_text) toast(tip);
+    else toast('已点击按钮，等待回复…');
+    if (res.url) window.open(res.url, '_blank');
+    const reload = () => {
+      if (state.currentChat && state.currentChat.id === cid && state.chatTab === 'chat') loadChatMessages(true, true);
+    };
+    setTimeout(reload, 900);
+    setTimeout(reload, 2500);
+    setTimeout(reload, 5000);
+    setTimeout(() => { if (state.currentChat && state.currentChat.id === cid) loadVideos(true); }, 3000);
+  } catch (e) {
+    toast('按钮点击失败：' + e.message);
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+async function downloadChatMedia(messageId, btnEl) {
+  if (!state.currentChat) return;
+  const m = (state.chatMessages || []).find(x => x.message_id === messageId);
+  if (!m || !m.media) { toast('找不到该视频信息'); return; }
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const res = await api('/api/download', {
+      method: 'POST',
+      body: JSON.stringify({ items: [m.media] }),
+    });
+    const r0 = (res.results || [])[0] || {};
+    toast(r0.status === 'error' ? ('下载失败：' + (r0.error || '')) : '已加入下载队列，可在「下载记录」查看进度');
+    if (btnEl) btnEl.textContent = '已加入队列 ✅';
+    refreshDownloads();
+  } catch (e) {
+    toast('提交下载失败：' + e.message);
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+setInterval(() => {
+  if (state.chatTab === 'chat' && state.chatAutoRefresh && state.currentChat
+      && state.status && state.status.auth_state === 'authorizationStateReady') {
+    loadChatMessages(true, true);
+  }
+}, 4000);
+
+// ---------------- history videos ----------------
+async function loadVideos(reset) {
+  if (!state.currentChat) return;
+  const cid = state.currentChat.id;
+  const before = reset ? 0 : state.videosCursor;
+  try {
+    const res = await api(`/api/chats/${cid}/videos?before_id=${before}&include_docs=1`);
+    if (reset) {
+      state.videos = res.items || [];
+      state.selected = new Set();
+    } else {
+      const have = new Set(state.videos.map(v => v.message_id + ':' + v.file_id));
+      for (const it of (res.items || [])) {
+        const k = it.message_id + ':' + it.file_id;
+        if (!have.has(k)) state.videos.push(it);
+      }
+    }
+    state.videosCursor = res.next_from_id || 0;
+    state.hasMore = !!res.has_more;
+    if (state.chatTab === 'history') renderVideos();
+  } catch (e) {
+    toast('加载视频失败：' + e.message);
+  }
+}
+
+async function loadSearch(reset) {
+  if (!state.currentChat) return;
+  const q = (state.searchQuery || '').trim();
+  if (!q) { loadVideos(true); return; }
+  const cid = state.currentChat.id;
+  const before = reset ? 0 : state.videosCursor;
+  try {
+    const res = await api(`/api/chats/${cid}/search?q=${encodeURIComponent(q)}&before_id=${before}&include_docs=1`);
+    if (reset) {
+      state.videos = res.items || [];
+      state.selected = new Set();
+    } else {
+      const have = new Set(state.videos.map(v => v.message_id + ':' + v.file_id));
+      for (const it of (res.items || [])) {
+        const k = it.message_id + ':' + it.file_id;
+        if (!have.has(k)) state.videos.push(it);
+      }
+    }
+    state.videosCursor = res.next_from_id || 0;
+    state.hasMore = !!res.has_more;
+    if (state.chatTab === 'history') renderVideos();
+  } catch (e) {
+    toast('搜索失败：' + e.message);
+  }
+}
+
+function filteredVideos() {
+  const kw = ($('#vKw') ? $('#vKw').value : '').trim().toLowerCase();
+  const minMb = Number($('#vMinMb') ? $('#vMinMb').value : 0) || 0;
+  const maxMb = Number($('#vMaxMb') ? $('#vMaxMb').value : 0) || 0;
+  const minDur = Number($('#vMinDur') ? $('#vMinDur').value : 0) || 0;
+  return state.videos.filter(v => {
+    const text = ((v.caption || '') + ' ' + (v.file_name || '')).toLowerCase();
+    if (kw && !text.includes(kw)) return false;
+    const size = Number(v.size || 0);
+    if (minMb > 0 && size < minMb * 1048576) return false;
+    if (maxMb > 0 && size > maxMb * 1048576) return false;
+    if (minDur > 0 && Number(v.duration || 0) < minDur) return false;
+    return true;
+  });
+}
+
+function renderVideos() {
+  const body = $('#tabBody');
+  if (!body) return;
+  const vids = filteredVideos();
+  const selCount = state.selected.size;
+  body.innerHTML = `
+    <div class="toolbar" style="margin-bottom:8px">
+      <input id="vSearch" placeholder="在频道内搜索视频（标题/文案，如：爱情公寓第三季）" style="width:300px" value="${esc(state.searchQuery || '')}">
+      <button id="vSearchBtn" class="primary">搜索</button>
+      ${state.searchQuery ? `<button id="vClearSearchBtn">清除搜索</button>` : ''}
+      <span class="badge">${state.searchQuery ? '搜索结果：' + esc(state.searchQuery) : '最新视频'}</span>
+    </div>
+    <div class="toolbar">
+      <input id="vKw" placeholder="本地筛选关键词" value="${esc(state._vKw || '')}">
+      <input id="vMinMb" type="number" min="0" placeholder="最小 MB" style="width:90px" value="${esc(state._vMinMb || '')}">
+      <input id="vMaxMb" type="number" min="0" placeholder="最大 MB" style="width:90px" value="${esc(state._vMaxMb || '')}">
+      <input id="vMinDur" type="number" min="0" placeholder="最小时长 秒" style="width:110px" value="${esc(state._vMinDur || '')}">
+      <button id="vReloadBtn">刷新最新</button>
+      <button id="vSelectAllBtn">全选当前</button>
+      <button id="vClearSelBtn">取消选择</button>
+      <button id="vDownloadSelBtn" class="primary" ${selCount ? '' : 'disabled'}>下载选中 (${selCount})</button>
+      <span class="badge">已加载 ${state.videos.length} 个视频</span>
+    </div>
+    <div id="videoList"></div>
+    <div style="margin-top:10px;display:flex;gap:8px">
+      ${state.hasMore ? '<button id="vMoreBtn">加载更早消息</button>' : ''}
+    </div>
+  `;
+  // 绑定筛选输入（不重绘整个列表，避免输入失焦）
+  const bindFilter = (id, key) => {
+    const el = $(id);
+    if (!el) return;
+    el.oninput = () => { state[key] = el.value; renderVideoItemsOnly(); };
+  };
+  bindFilter('#vKw', '_vKw'); bindFilter('#vMinMb', '_vMinMb');
+  bindFilter('#vMaxMb', '_vMaxMb'); bindFilter('#vMinDur', '_vMinDur');
+  const sInput = $('#vSearch');
+  if (sInput) {
+    sInput.oninput = () => { state.searchQuery = sInput.value; };
+    sInput.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        state.searchQuery = sInput.value.trim();
+        state.videos = []; state.videosCursor = 0; state.hasMore = false; state.selected = new Set();
+        loadSearch(true);
+      }
+    };
+  }
+  const sBtn = $('#vSearchBtn');
+  if (sBtn) sBtn.onclick = () => {
+    const q = (sInput ? sInput.value : '').trim();
+    state.searchQuery = q;
+    state.videos = []; state.videosCursor = 0; state.hasMore = false; state.selected = new Set();
+    if (q) loadSearch(true); else loadVideos(true);
+  };
+  const cBtn = $('#vClearSearchBtn');
+  if (cBtn) cBtn.onclick = () => {
+    state.searchQuery = '';
+    state.videos = []; state.videosCursor = 0; state.hasMore = false; state.selected = new Set();
+    loadVideos(true);
+  };
+  $('#vReloadBtn').onclick = () => {
+    state.searchQuery = '';
+    state.videos = []; state.videosCursor = 0; state.hasMore = false; state.selected = new Set();
+    loadVideos(true);
+  };
+  $('#vSelectAllBtn').onclick = () => {
+    filteredVideos().forEach(v => state.selected.add(v.message_id + ':' + v.file_id));
+    renderVideoItemsOnly();
+  };
+  $('#vClearSelBtn').onclick = () => { state.selected = new Set(); renderVideoItemsOnly(); };
+  $('#vDownloadSelBtn').onclick = () => {
+    const items = state.videos.filter(v => state.selected.has(v.message_id + ':' + v.file_id));
+    if (!items.length) return;
+    downloadItems(items);
+  };
+  const more = $('#vMoreBtn');
+  if (more) more.onclick = () => { if (state.searchQuery) loadSearch(false); else loadVideos(false); };
+  renderVideoItemsOnly();
+}
+
+function renderVideoItemsOnly() {
+  const list = $('#videoList');
+  if (!list) return;
+  const vids = filteredVideos();
+  const selCount = state.selected.size;
+  const btn = $('#vDownloadSelBtn');
+  if (btn) { btn.disabled = !selCount; btn.textContent = '下载选中 (' + selCount + ')'; }
+  if (!vids.length) {
+    list.innerHTML = '<div class="empty">没有视频。可以点「刷新最新」，或确认该会话里确实有视频消息。</div>';
+    return;
+  }
+  list.innerHTML = vids.map(v => {
+    const key = v.message_id + ':' + v.file_id;
+    const sel = state.selected.has(key) ? ' selected' : '';
+    const kindLabel = v.kind === 'document' ? '视频文件' : '视频';
+    return `<div class="video-card${sel}" data-key="${key}">
+      <input type="checkbox" data-key="${key}" ${state.selected.has(key) ? 'checked' : ''}>
+      <div class="body">
+        <div class="fname">${esc(v.file_name || ('video_' + v.message_id + '.mp4'))}</div>
+        <div class="meta">
+          <span>${kindLabel}</span>
+          <span>${fmtSize(v.size)}</span>
+          <span>时长 ${fmtDur(v.duration)}</span>
+          ${v.width && v.height ? `<span>${v.width}×${v.height}</span>` : ''}
+          <span>${fmtTime(v.date)}</span>
+          <span>msg ${v.message_id}</span>
+          ${v.can_be_saved === false ? '<span class="badge warn" title="Telegram 标记该消息禁止转发/保存，但本工具仍可尝试直接下载">受保护 · 仍可尝试下载</span>' : ''}
+          ${v.downloaded ? '<span class="badge ok">已在缓存</span>' : ''}
+        </div>
+        ${v.caption ? `<div class="cap">${esc(v.caption)}</div>` : ''}
+      </div>
+      <div class="ops">
+        <button data-dl="${key}" class="primary">下载</button>
+      </div>
+    </div>`;
+  }).join('');
+  list.querySelectorAll('input[type=checkbox]').forEach(cb => {
+    cb.onchange = () => {
+      const k = cb.dataset.key;
+      if (cb.checked) state.selected.add(k); else state.selected.delete(k);
+      const card = cb.closest('.video-card');
+      if (card) card.classList.toggle('selected', cb.checked);
+      const btn2 = $('#vDownloadSelBtn');
+      if (btn2) { btn2.disabled = !state.selected.size; btn2.textContent = '下载选中 (' + state.selected.size + ')'; }
+    };
+  });
+  list.querySelectorAll('button[data-dl]').forEach(b => {
+    b.onclick = () => {
+      const k = b.dataset.dl;
+      const item = state.videos.find(v => (v.message_id + ':' + v.file_id) === k);
+      if (item) downloadItems([item]);
+    };
+  });
+}
+
+async function downloadItems(items) {
+  try {
+    const res = await api('/api/download', { method: 'POST', body: JSON.stringify({ items }) });
+    const results = res.results || [];
+    const ok = results.filter(r => r.status !== 'error').length;
+    const dup = results.filter(r => r.duplicate).length;
+    toast(`已加入下载队列：${ok} 个${dup ? '（其中 ' + dup + ' 个已存在）' : ''}`);
+    state.selected = new Set();
+    if (state.chatTab === 'history') renderVideoItemsOnly();
+    refreshDownloads();
+  } catch (e) { toast('下载失败：' + e.message); }
+}
+
+// ---------------- rules ----------------
+async function loadRules() {
+  if (!state.currentChat) return;
+  try {
+    const res = await api('/api/rules?chat_id=' + state.currentChat.id);
+    state.rules = res.rules || [];
+    if (state.chatTab === 'rules') renderRules();
+  } catch (e) { toast('加载规则失败：' + e.message); }
+}
+
+function renderRules() {
+  const body = $('#tabBody');
+  if (!body) return;
+  const c = state.currentChat;
+  const editing = state.rules.find(r => r.id === state.editingRuleId);
+  const r = editing || {};
+  const rulesHtml = state.rules.length ? state.rules.map(rule => {
+    const parts = [];
+    if (rule.keywords) parts.push('关键词：' + esc(rule.keywords));
+    if (rule.exclude_keywords) parts.push('排除：' + esc(rule.exclude_keywords));
+    if (rule.min_size_mb || rule.max_size_mb) parts.push('大小：' + (rule.min_size_mb || 0) + ' ~ ' + (rule.max_size_mb || '不限') + ' MB');
+    if (rule.min_duration || rule.max_duration) parts.push('时长：' + (rule.min_duration || 0) + ' ~ ' + (rule.max_duration || '不限') + ' 秒');
+    parts.push(rule.include_documents ? '包含视频文件' : '仅视频消息');
+    if (rule.auto_click_text) parts.push('自动点击按钮：' + esc(rule.auto_click_text));
+    if (rule.trigger_text) parts.push('触发消息：' + esc(rule.trigger_text));
+    return `<div class="rule-card">
+      <div class="head">
+        <strong>${esc(rule.name || ('规则 #' + rule.id))}</strong>
+        <span class="badge ${rule.enabled ? 'ok' : ''}">${rule.enabled ? '已启用' : '已停用'}</span>
+        <span class="spacer"></span>
+        <button data-toggle="${rule.id}">${rule.enabled ? '停用' : '启用'}</button>
+        <button data-edit="${rule.id}">编辑</button>
+        ${rule.trigger_text ? `<button data-trigger="${rule.id}">发送触发消息</button>` : ''}
+        <button data-del="${rule.id}" class="danger">删除</button>
+      </div>
+      <div class="desc">${parts.join(' ｜ ') || '无筛选条件（命中该会话里所有视频）'}</div>
+    </div>`;
+  }).join('') : '<div class="empty" style="padding:24px">还没有自动追新规则。在下面新建一条吧～</div>';
+
+  body.innerHTML = `
+    <div class="section-title" style="margin-top:0">已配置规则</div>
+    ${rulesHtml}
+    <div class="section-title">${editing ? '编辑规则 #' + editing.id : '新建自动追新规则'}</div>
+    <div class="rule-form">
+      <div class="grid">
+        <div class="field wide"><label>规则名称（可选）</label><input id="rName" value="${esc(r.name || '')}" placeholder="例如：新片关键词"></div>
+        <div class="field wide"><label>关键词（逗号分隔，任一命中即可；留空=不限）</label><input id="rKw" value="${esc(r.keywords || '')}" placeholder="例如：预告, 教程"></div>
+        <div class="field wide"><label>排除关键词（逗号分隔，命中任一则跳过）</label><input id="rEx" value="${esc(r.exclude_keywords || '')}" placeholder="例如：广告"></div>
+        <div class="field"><label>最小大小 (MB)</label><input id="rMinMb" type="number" min="0" step="0.1" value="${r.min_size_mb || 0}"></div>
+        <div class="field"><label>最大大小 (MB，0=不限)</label><input id="rMaxMb" type="number" min="0" step="0.1" value="${r.max_size_mb || 0}"></div>
+        <div class="field"><label>最小时长 (秒)</label><input id="rMinDur" type="number" min="0" value="${r.min_duration || 0}"></div>
+        <div class="field"><label>最大时长 (秒，0=不限)</label><input id="rMaxDur" type="number" min="0" value="${r.max_duration || 0}"></div>
+        <div class="field wide"><label>机器人内联按钮自动点击（按钮文字包含该词时点击；留空不点）</label><input id="rClick" value="${esc(r.auto_click_text || '')}" placeholder="例如：获取视频 / 下载"></div>
+        <div class="field wide"><label>触发消息（给机器人发一句话让它开始发视频；留空不发）</label><input id="rTrigger" value="${esc(r.trigger_text || '')}" placeholder="例如：/start"></div>
+      </div>
+      <div class="form-row" style="margin-bottom:10px">
+        <label class="check"><input id="rEnabled" type="checkbox" ${editing ? (editing.enabled ? 'checked' : '') : 'checked'}> 启用规则</label>
+        <label class="check"><input id="rDocs" type="checkbox" ${editing ? (editing.include_documents ? 'checked' : '') : 'checked'}> 把「以文件形式发送的视频」也算上</label>
+      </div>
+      <div class="form-row">
+        <button id="rSaveBtn" class="primary">${editing ? '保存修改' : '保存规则'}</button>
+        <button id="rSaveTriggerBtn">${editing ? '保存并发送触发消息' : '保存并发送触发消息'}</button>
+        ${editing ? '<button id="rCancelEditBtn">取消编辑</button>' : ''}
+        <span class="spacer"></span>
+        <button id="rCheckBtn">立即检查最近 50 条</button>
+      </div>
+      <div id="ruleMsg" class="msg"></div>
+      <div class="hint">规则只对「之后新收到的消息」自动生效；创建前历史里已有的视频可以用「立即检查最近 50 条」或去「历史视频」手动勾选下载。</div>
+    </div>
+  `;
+
+  body.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => {
+    const rule = state.rules.find(x => x.id === Number(b.dataset.toggle));
+    if (!rule) return;
+    try {
+      await api('/api/rules/' + rule.id, { method: 'PUT', body: JSON.stringify({ enabled: !rule.enabled }) });
+      await loadRules();
+    } catch (e) { toast(e.message); }
+  });
+  body.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+    state.editingRuleId = Number(b.dataset.edit);
+    renderRules();
+  });
+  body.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('确定删除这条规则吗？')) return;
+    try { await api('/api/rules/' + b.dataset.del, { method: 'DELETE' }); state.editingRuleId = null; await loadRules(); } catch (e) { toast(e.message); }
+  });
+  body.querySelectorAll('[data-trigger]').forEach(b => b.onclick = async () => {
+    const rule = state.rules.find(x => x.id === Number(b.dataset.trigger));
+    if (!rule) return;
+    try {
+      await api('/api/rules/' + rule.id, { method: 'PUT', body: JSON.stringify({ send_trigger: true }) });
+      toast('触发消息已发送');
+    } catch (e) { toast('发送失败：' + e.message); }
+  });
+
+  const collect = () => ({
+    chat_id: c.id,
+    chat_title: c.title || '',
+    name: $('#rName').value.trim(),
+    keywords: $('#rKw').value.trim(),
+    exclude_keywords: $('#rEx').value.trim(),
+    min_size_mb: Number($('#rMinMb').value || 0),
+    max_size_mb: Number($('#rMaxMb').value || 0),
+    min_duration: Number($('#rMinDur').value || 0),
+    max_duration: Number($('#rMaxDur').value || 0),
+    include_documents: $('#rDocs').checked,
+    auto_click_text: $('#rClick').value.trim(),
+    trigger_text: $('#rTrigger').value.trim(),
+    enabled: $('#rEnabled').checked,
+  });
+
+  const save = async (sendTrigger) => {
+    const msg = $('#ruleMsg');
+    try {
+      const payload = collect();
+      payload.send_trigger = !!sendTrigger;
+      let res;
+      if (state.editingRuleId) {
+        res = await api('/api/rules/' + state.editingRuleId, { method: 'PUT', body: JSON.stringify(payload) });
+      } else {
+        res = await api('/api/rules', { method: 'POST', body: JSON.stringify(payload) });
+      }
+      let text = '规则已保存 ✅';
+      if (res.trigger_sent === true) text += ' 触发消息已发送';
+      else if (typeof res.trigger_sent === 'string') text += ' 但' + res.trigger_sent;
+      msg.textContent = text; msg.className = 'msg ok';
+      state.editingRuleId = null;
+      await loadRules();
+    } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+  };
+  $('#rSaveBtn').onclick = () => save(false);
+  $('#rSaveTriggerBtn').onclick = () => save(true);
+  const cancel = $('#rCancelEditBtn');
+  if (cancel) cancel.onclick = () => { state.editingRuleId = null; renderRules(); };
+  $('#rCheckBtn').onclick = async () => {
+    const msg = $('#ruleMsg');
+    msg.textContent = '正在检查…'; msg.className = 'msg';
+    try {
+      const res = await api(`/api/chats/${c.id}/check_recent`, { method: 'POST', body: JSON.stringify({ limit: 50 }) });
+      msg.textContent = `已扫描最近 ${res.scanned} 条消息，命中规则 ${res.matched} 条` +
+        (res.enqueued && res.enqueued.length ? '，已加入下载队列 ' + res.enqueued.length + ' 个' : '');
+      msg.className = 'msg ok';
+      refreshDownloads();
+    } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+  };
+}
+
+// ---------------- downloads ----------------
+async function refreshDownloads() {
+  try {
+    const res = await api('/api/downloads');
+    state.downloads = res.items || [];
+    $('#dlCount').textContent = res.counts ? res.counts.downloads : state.downloads.length;
+    if (state.view === 'downloads') renderDownloads();
+  } catch (e) {}
+}
+
+function renderDownloads() {
+  const list = $('#downloadsList');
+  if (!list) return;
+  const items = state.downloads;
+  if (!items.length) {
+    list.innerHTML = '<div class="empty">还没有下载记录～</div>';
+    return;
+  }
+  const statusLabel = { queued: '排队中', downloading: '下载中', done: '已完成', failed: '失败' };
+  list.innerHTML = items.map(r => {
+    const cls = r.status === 'done' ? 'ok' : (r.status === 'failed' ? 'err' : (r.status === 'downloading' ? 'warn' : ''));
+    const pct = r.progress || 0;
+    return `<div class="dl-card">
+      <div class="top">
+        <span class="badge ${cls}">${statusLabel[r.status] || r.status}</span>
+        <span class="name">${esc(r.file_name || ('video_' + r.message_id))}</span>
+      </div>
+      <div class="meta">会话：${esc(r.chat_title || r.chat_id)} ｜ msg ${r.message_id} ｜ ${fmtSize(r.size)} ｜ ${fmtTime(r.date)}${r.rule_id ? ' ｜ 规则 #' + r.rule_id : ''}</div>
+      ${r.status === 'downloading' || r.status === 'queued' ? `<div class="progress"><div style="width:${pct}%"></div></div><div class="meta">${fmtSize(r.downloaded_size)} / ${fmtSize(r.size)} (${pct}%)${r.speed ? ' ｜ 速度 ' + fmtSpeed(r.speed) : ''}${r.eta ? ' ｜ 剩余 ' + fmtEta(r.eta) : ''}</div>` : ''}
+      ${r.local_path ? `<div class="meta">保存位置：<code>${esc(r.local_path)}</code></div>` : ''}
+      ${r.error ? `<div class="meta" style="color:var(--err)">错误：${esc(r.error)}</div>` : ''}
+      <div class="ops">
+        ${r.status === 'failed' ? `<button data-retry="${r.id}" class="primary">重试</button>` : ''}
+        ${r.local_path ? `<button data-del-file="${r.id}" class="danger" title="同时删除 VPS 上的视频文件和这条记录">删除视频</button>` : ''}
+        <button data-del-dl="${r.id}" class="danger">删除记录</button>
+      </div>
+    </div>`;
+  }).join('');
+  list.querySelectorAll('[data-retry]').forEach(b => b.onclick = async () => {
+    try { await api('/api/downloads/' + b.dataset.retry + '/retry', { method: 'POST', body: JSON.stringify({}) }); toast('已重新加入队列'); refreshDownloads(); }
+    catch (e) { toast(e.message); }
+  });
+  list.querySelectorAll('[data-del-dl]').forEach(b => b.onclick = async () => {
+    if (!confirm('只删除这条下载记录（不会删除已下载的文件），确定吗？')) return;
+    try { await api('/api/downloads/' + b.dataset.delDl, { method: 'DELETE' }); refreshDownloads(); } catch (e) { toast(e.message); }
+  });
+  list.querySelectorAll('[data-del-file]').forEach(b => b.onclick = async () => {
+    if (!confirm('确定删除这个视频文件吗？文件会从 VPS 上永久删除，无法恢复。')) return;
+    try {
+      const res = await api('/api/downloads/' + b.dataset.delFile + '?file=1', { method: 'DELETE' });
+      if (res.file_error) toast('记录已删，但文件删除失败：' + res.file_error);
+      else toast(res.file_deleted ? '视频文件已删除' : '记录已删（文件本来就不存在）');
+      refreshDownloads();
+    } catch (e) { toast(e.message); }
+  });
+}
+
+$('#refreshDlBtn').onclick = refreshDownloads;
+
+// ---------------- nav ----------------
+document.querySelectorAll('#mainNav nav button[data-view], #mainNav button[data-view]').forEach(b => {
+  b.onclick = () => {
+    if (!b.dataset.view) return;
+    setView(b.dataset.view);
+  };
+});
+
+// ---------------- galaxy link downloads ----------------
+let GALAXY_ACTIONS = [];
+
+async function galaxyParse() {
+  const msg = $('#galaxyMsg');
+  const url = ($('#galaxyUrl').value || '').trim();
+  msg.textContent = ''; msg.className = 'msg';
+  if (!url) { msg.textContent = '请先粘贴链接'; msg.className = 'msg err'; return; }
+  const mode = ($('#parseMode') && $('#parseMode').value) || 'ytdlp';
+  msg.textContent = mode === 'ytdlp' ? '正在用 yt-dlp 本机解析，请稍候…' : '正在调用 galaxy 公共 API 解析，请稍候…';
+  msg.className = 'msg';
+  $('#galaxyResult').innerHTML = '';
+  try {
+    const endpoint = mode === 'ytdlp' ? '/api/ytdlp/parse' : '/api/galaxy/parse';
+    const payload = await api(endpoint, { method: 'POST', body: JSON.stringify({ url }) });
+    if (!payload || !payload.success) {
+      let text = '解析失败：' + ((payload && (payload.error || payload.message)) || '未知错误');
+      if (payload && payload.hint) text += ' ｜ ' + payload.hint;
+      msg.textContent = text;
+      msg.className = 'msg err';
+      return;
+    }
+    msg.textContent = '解析成功，选择要下载的内容：'; msg.className = 'msg ok';
+    if (mode === 'ytdlp') renderYtdlpResult(payload);
+    else renderGalaxyResult(payload);
+  } catch (e) {
+    msg.textContent = e.message; msg.className = 'msg err';
+  }
+}
+
+function renderYtdlpResult(payload) {
+  const d = payload.data || {};
+  const platform = d.platform || '';
+  const title = d.title || '未命名';
+  const base = { source_page: d.url || '', platform, title, mode: 'ytdlp' };
+  GALAXY_ACTIONS = [];
+  const addAction = (label, format, kind) => {
+    const idx = GALAXY_ACTIONS.length;
+    GALAXY_ACTIONS.push(Object.assign({}, base, { url: d.url || '', format, kind: kind || 'video', file_name: '' }));
+    return `<button data-gal-action="${idx}" class="${kind === 'audio' ? '' : 'primary'}">${esc(label)}</button>`;
+  };
+  let acts = '';
+  (d.options || []).forEach(opt => { acts += addAction(opt.label || opt.format, opt.format, opt.kind || 'video'); });
+  const cover = d.cover ? `<img class="cover" src="${esc(d.cover)}" referrerpolicy="no-referrer" alt="">` : '';
+  const meta = [];
+  if (platform) meta.push('平台：' + esc(platform));
+  if (d.uploader) meta.push('作者：' + esc(d.uploader));
+  if (d.duration) meta.push('时长：' + fmtDur(d.duration));
+  if (d.format_count) meta.push('可用格式：' + d.format_count);
+  let html = `<div class="galaxy-card">
+    ${cover}
+    <div class="info">
+      <div class="title">${esc(title)}</div>
+      <div class="meta" style="color:var(--muted);font-size:12px;margin-top:4px">${meta.join(' ｜ ')}</div>
+      ${d.desc ? `<div class="desc">${esc(d.desc)}</div>` : ''}
+      <div class="acts">${acts || '<span class="badge warn">没有可用下载格式</span>'}</div>
+    </div>
+  </div>`;
+  html += `<div class="hint" style="margin-top:10px">当前为 yt-dlp 本机自建解析，下载在 VPS 上完成。如遇 B 站 412 或需要登录，可把浏览器 cookies 导出为 Netscape 格式放到 <code>data/cookies.txt</code>，或切换上方解析方式为 galaxy 公共 API。</div>`;
+  const box = $('#galaxyResult');
+  box.innerHTML = html;
+  box.querySelectorAll('[data-gal-action]').forEach(b => {
+    b.onclick = () => {
+      const idx = Number(b.dataset.galAction);
+      const item = GALAXY_ACTIONS[idx];
+      if (item) enqueueLink([item]);
+    };
+  });
+}
+
+function renderGalaxyResult(payload) {
+  const d = payload.data || {};
+  const platform = d.platform || '';
+  const title = d.title || '未命名';
+  const base = { source_page: d.url || '', platform, title };
+  GALAXY_ACTIONS = [];
+  const addAction = (label, url, kind, fname) => {
+    if (!url) return '';
+    const idx = GALAXY_ACTIONS.length;
+    GALAXY_ACTIONS.push(Object.assign({}, base, { url, kind: kind || 'video', file_name: fname || '' }));
+    return `<button data-gal-action="${idx}" class="primary">${esc(label)}</button>`;
+  };
+
+  const vurl = d.downloadVideoUrl || d.videoDownloadUrl || '';
+  const aurl = d.downloadAudioUrl || '';
+  let mainActs = '';
+  mainActs += addAction('下载视频', vurl, 'video', '');
+  mainActs += addAction('下载音频', aurl, 'audio', '');
+  if (!vurl && !aurl && d.downloadUrl) {
+    const k = d.kind === 'audio' ? 'audio' : (d.kind === 'image' ? 'image' : 'video');
+    mainActs += addAction('下载文件', d.downloadUrl, k, '');
+  }
+
+  const cover = d.cover ? `<img class="cover" src="${esc(d.cover)}" referrerpolicy="no-referrer" alt="">` : '';
+  const meta = [];
+  if (platform) meta.push('平台：' + esc(platform));
+  if (d.duration) meta.push('时长：' + fmtDur(d.duration));
+  if (d.videoAudioMode) meta.push('音轨：' + esc(d.videoAudioMode));
+  if (d.noteType) meta.push('类型：' + esc(d.noteType));
+
+  let html = `<div class="galaxy-card">
+    ${cover}
+    <div class="info">
+      <div class="title">${esc(title)}</div>
+      <div class="meta" style="color:var(--muted);font-size:12px;margin-top:4px">${meta.join(' ｜ ')}</div>
+      ${d.desc ? `<div class="desc">${esc(d.desc)}</div>` : ''}
+      <div class="acts">${mainActs || '<span class="badge warn">该结果没有直接下载链接</span>'}</div>
+    </div>
+  </div>`;
+
+  if (Array.isArray(d.pages) && d.pages.length) {
+    html += `<div class="section-title">多 P 列表（${d.pages.length}）</div>`;
+    html += d.pages.map(p => {
+      const acts = addAction('下载视频', p.downloadVideoUrl, 'video', '') + addAction('下载音频', p.downloadAudioUrl, 'audio', '');
+      return `<div class="galaxy-list-item">
+        <div class="li-title">P${esc(p.page)} · ${esc(p.part || '')} <span style="color:var(--muted)">${p.duration ? fmtDur(p.duration) : ''}</span></div>
+        <div class="acts">${acts || '<span class="badge">无链接</span>'}</div>
+      </div>`;
+    }).join('');
+  }
+
+  if (Array.isArray(d.videos) && d.videos.length) {
+    html += `<div class="section-title">文章内嵌视频（${d.videos.length}）</div>`;
+    html += d.videos.map((v, i) => {
+      const acts = addAction('下载视频', v.downloadVideoUrl, 'video', '') + addAction('下载音频', v.downloadAudioUrl, 'audio', '');
+      return `<div class="galaxy-list-item">
+        <div class="li-title">${esc(v.title || ('视频 ' + (i + 1)))} <span style="color:var(--muted)">${v.duration ? fmtDur(v.duration) : ''}</span></div>
+        <div class="acts">${acts || '<span class="badge">无链接</span>'}</div>
+      </div>`;
+    }).join('');
+  }
+
+  if (Array.isArray(d.episodes) && d.episodes.length) {
+    html += `<div class="section-title">单集列表（${d.episodes.length}）</div>`;
+    html += d.episodes.map((ep, i) => {
+      const acts = addAction('下载音频', ep.downloadAudioUrl || ep.originDownloadAudioUrl, 'audio', '');
+      return `<div class="galaxy-list-item">
+        <div class="li-title">${esc(ep.title || ('单集 ' + (i + 1)))} <span style="color:var(--muted)">${ep.duration ? fmtDur(ep.duration) : ''}</span></div>
+        <div class="acts">${acts || '<span class="badge">无链接</span>'}</div>
+      </div>`;
+    }).join('');
+  }
+
+  if (Array.isArray(d.images) && d.images.length) {
+    html += `<div class="section-title">图片（${d.images.length}）</div><div class="img-grid">`;
+    html += d.images.map((im, i) => {
+      const obj = typeof im === 'string' ? { url: im } : im;
+      const dl = obj.downloadUrl || obj.url || '';
+      const idx = GALAXY_ACTIONS.length;
+      if (dl) GALAXY_ACTIONS.push(Object.assign({}, base, { url: dl, kind: 'image', file_name: '' }));
+      const src = obj.url || dl;
+      return `<div class="img-item">
+        ${src ? `<img src="${esc(src)}" referrerpolicy="no-referrer" alt="">` : ''}
+        ${dl ? `<button data-gal-action="${idx}">下载图片</button>` : '<button disabled>无链接</button>'}
+      </div>`;
+    }).join('');
+    html += '</div>';
+  }
+
+  html += `<div class="hint" style="margin-top:10px">解析结果来自 galaxy-downloader 公共 API；需要音频提取、HLS 下载等高级功能可以打开 <a href="http://<服务器IP>:3010/zh" target="_blank" rel="noopener">galaxy-downloader 网页版</a>。</div>`;
+
+  const box = $('#galaxyResult');
+  box.innerHTML = html;
+  box.querySelectorAll('[data-gal-action]').forEach(b => {
+    b.onclick = () => {
+      const idx = Number(b.dataset.galAction);
+      const item = GALAXY_ACTIONS[idx];
+      if (item) enqueueLink([item]);
+    };
+  });
+}
+
+async function enqueueLink(items) {
+  try {
+    const res = await api('/api/link/downloads', { method: 'POST', body: JSON.stringify({ items }) });
+    const results = res.results || [];
+    const ok = results.filter(r => r.status !== 'error').length;
+    const dup = results.filter(r => r.duplicate).length;
+    const errs = results.filter(r => r.status === 'error');
+    if (errs.length) toast('部分加入失败：' + errs[0].error);
+    else toast(`已加入链接下载队列：${ok} 个${dup ? '（其中 ' + dup + ' 个已存在）' : ''}`);
+    refreshLinkDownloads();
+  } catch (e) { toast('加入下载失败：' + e.message); }
+}
+
+async function refreshLinkDownloads() {
+  try {
+    const res = await api('/api/link/downloads');
+    state.linkDownloads = res.items || [];
+    if (state.view === 'links') renderLinkDownloads();
+  } catch (e) {}
+}
+
+function renderLinkDownloads() {
+  const list = $('#linkDlList');
+  if (!list) return;
+  const items = state.linkDownloads;
+  if (!items.length) {
+    list.innerHTML = '<div class="empty" style="padding:20px">还没有链接下载记录～</div>';
+    return;
+  }
+  const statusLabel = { queued: '排队中', downloading: '下载中', done: '已完成', failed: '失败' };
+  list.innerHTML = items.map(r => {
+    const cls = r.status === 'done' ? 'ok' : (r.status === 'failed' ? 'err' : (r.status === 'downloading' ? 'warn' : ''));
+    const pct = r.progress || 0;
+    return `<div class="dl-card">
+      <div class="top">
+        <span class="badge ${cls}">${statusLabel[r.status] || r.status}</span>
+        <span class="name">${esc(r.file_name || r.title || ('下载 #' + r.id))}</span>
+        ${r.platform ? `<span class="badge">${esc(r.platform)}</span>` : ''}
+        ${r.kind ? `<span class="badge">${esc(r.kind)}</span>` : ''}
+      </div>
+      <div class="meta">${esc(r.title || '')} ｜ ${fmtSize(r.size)}</div>
+      ${r.status === 'downloading' || r.status === 'queued' ? `<div class="progress"><div style="width:${pct}%"></div></div><div class="meta">${r.size ? fmtSize(r.downloaded_size) + ' / ' + fmtSize(r.size) + ' (' + pct + '%)' : '已下载 ' + fmtSize(r.downloaded_size)}${r.speed ? ' ｜ 速度 ' + fmtSpeed(r.speed) : ''}${r.eta ? ' ｜ 剩余 ' + fmtEta(r.eta) : ''}</div>` : ''}
+      ${r.local_path ? `<div class="meta">保存位置：<code>${esc(r.local_path)}</code></div>` : ''}
+      ${r.error ? `<div class="meta" style="color:var(--err)">错误：${esc(r.error)}</div>` : ''}
+      <div class="ops">
+        ${r.status === 'failed' ? `<button data-link-retry="${r.id}" class="primary">重试</button>` : ''}
+        ${r.local_path ? `<button data-link-del-file="${r.id}" class="danger" title="同时删除 VPS 上的文件和这条记录">删除文件</button>` : ''}
+        <button data-link-del="${r.id}" class="danger">删除记录</button>
+      </div>
+    </div>`;
+  }).join('');
+  list.querySelectorAll('[data-link-retry]').forEach(b => b.onclick = async () => {
+    try { await api('/api/link/downloads/' + b.dataset.linkRetry + '/retry', { method: 'POST', body: JSON.stringify({}) }); toast('已重新加入队列'); refreshLinkDownloads(); }
+    catch (e) { toast(e.message); }
+  });
+  list.querySelectorAll('[data-link-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('只删除这条记录（不会删除已下载的文件），确定吗？')) return;
+    try { await api('/api/link/downloads/' + b.dataset.linkDel, { method: 'DELETE' }); refreshLinkDownloads(); } catch (e) { toast(e.message); }
+  });
+  list.querySelectorAll('[data-link-del-file]').forEach(b => b.onclick = async () => {
+    if (!confirm('确定删除这个下载文件吗？文件会从 VPS 上永久删除，无法恢复。')) return;
+    try {
+      const res = await api('/api/link/downloads/' + b.dataset.linkDelFile + '?file=1', { method: 'DELETE' });
+      if (res.file_error) toast('记录已删，但文件删除失败：' + res.file_error);
+      else toast(res.file_deleted ? '文件已删除' : '记录已删（文件本来就不存在）');
+      refreshLinkDownloads();
+    } catch (e) { toast(e.message); }
+  });
+}
+
+$('#galaxyParseBtn').onclick = galaxyParse;
+$('#galaxyUrl').onkeydown = (e) => { if (e.key === 'Enter') galaxyParse(); };
+$('#refreshLinkDlBtn').onclick = refreshLinkDownloads;
+
+// ---------------- change password ----------------
+$('#changePwBtn').onclick = () => {
+  $('#newPw1').value = '';
+  $('#newPw2').value = '';
+  $('#pwMsg').textContent = '';
+  $('#pwMsg').className = 'msg';
+  $('#pwModal').classList.remove('hidden');
+  $('#newPw1').focus();
+};
+$('#pwCancelBtn').onclick = () => $('#pwModal').classList.add('hidden');
+$('#pwModal').onclick = (e) => { if (e.target === $('#pwModal')) $('#pwModal').classList.add('hidden'); };
+$('#pwSaveBtn').onclick = async () => {
+  const msg = $('#pwMsg');
+  msg.textContent = ''; msg.className = 'msg';
+  const p1 = $('#newPw1').value.trim();
+  const p2 = $('#newPw2').value.trim();
+  if (p1.length < 6) { msg.textContent = '新密码至少 6 位'; msg.className = 'msg err'; return; }
+  if (p1 !== p2) { msg.textContent = '两次输入的密码不一致'; msg.className = 'msg err'; return; }
+  try {
+    await api('/api/access/password', { method: 'POST', body: JSON.stringify({ new_password: p1 }) });
+    msg.textContent = '密码已修改 ✅ 正在刷新，请用新密码重新登录…';
+    msg.className = 'msg ok';
+    setTimeout(() => { window.location.reload(); }, 1200);
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.className = 'msg err';
+  }
+};
+
+// ---------------- media library / viral clone / hypit / ai ----------------
+function osBase(p) { return String(p || '').split('/').pop(); }
+function mediaSourceLabel(s) { return ({ tg: 'TG 下载', galaxy: '链接下载', viral: '爆款复刻', upload: '上传素材', narratoai: 'AI解说成品', ai: 'AI流水线成品' })[s] || s; }
+
+function uploadMediaFile() {
+  const input = $('#mediaUploadInput');
+  const f = input && input.files && input.files[0];
+  const txt = $('#uploadProgressText');
+  if (!f) { toast('请先选择要上传的视频文件'); return; }
+  const xhr = new XMLHttpRequest();
+  const btn = $('#mediaUploadBtn');
+  btn.disabled = true;
+  txt.textContent = '上传中 0%';
+  xhr.upload.onprogress = (e) => {
+    if (e.lengthComputable) txt.textContent = `上传中 ${Math.round(e.loaded / e.total * 100)}%`;
+  };
+  xhr.onload = () => {
+    btn.disabled = false;
+    if (xhr.status >= 200 && xhr.status < 300) {
+      txt.textContent = '上传完成 ✅';
+      input.value = '';
+      toast('视频已上传到媒体库');
+      refreshMedia();
+    } else {
+      let err = xhr.statusText || ('HTTP ' + xhr.status);
+      try { err = JSON.parse(xhr.responseText).error || err; } catch (e) {}
+      txt.textContent = '上传失败：' + err;
+    }
+  };
+  xhr.onerror = () => { btn.disabled = false; txt.textContent = '上传出错（网络中断）'; };
+  xhr.open('POST', '/api/media/upload?filename=' + encodeURIComponent(f.name));
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.send(f);
+}
+$('#mediaUploadBtn').onclick = uploadMediaFile;
+
+async function refreshMedia() {
+  try {
+    const res = await api('/api/media/list');
+    state.media = res.items || [];
+    renderMedia();
+    fillMediaSelects();
+  } catch (e) { toast('加载媒体库失败：' + e.message); }
+}
+
+function fillMediaSelects() {
+  const opts = state.media.map(m => `<option value="${esc(m.path)}">${esc(m.name)} (${fmtSize(m.size)})</option>`).join('');
+  ['#hypitMediaSelect', '#pipeRef', '#pipeSrc'].forEach(sel => {
+    const el = $(sel);
+    if (!el) return;
+    const cur = el.value;
+    el.innerHTML = opts;
+    if (cur && state.media.some(m => m.path === cur)) el.value = cur;
+  });
+}
+
+function renderMedia() {
+  const grid = $('#mediaGrid');
+  if (!grid) return;
+  if (!state.media.length) {
+    grid.innerHTML = '<div class="empty">媒体库还是空的～先去「TG 下载」或「链接下载」下几个视频吧</div>';
+    return;
+  }
+  const pairs = state.media.map((m, idx) => ({ m, idx })).filter(({ m }) => {
+    const f = state.mediaFilter || 'all';
+    if (f === 'tg') return m.source === 'tg';
+    if (f === 'galaxy') return m.source === 'galaxy';
+    if (f === 'upload') return m.source === 'upload';
+    if (f === 'output') return m.source === 'ai' || m.source === 'narratoai' || m.source === 'viral';
+    return true;
+  });
+  if (!pairs.length) {
+    grid.innerHTML = state.media.length ? '<div class="empty">当前分类下没有素材，可点上方「全部」查看</div>' : '<div class="empty">媒体库还是空的～先去「下载中心」下载或上传几个视频吧</div>';
+    return;
+  }
+  grid.innerHTML = pairs.map(({ m, idx }) => `
+    <div class="media-card">
+      <video src="${esc(m.url)}" preload="none" controls playsinline></video>
+      <div class="mc-body">
+        <div class="mc-name">${esc(m.name)}</div>
+        <div class="mc-meta">
+          <span class="badge ${esc(m.source)}">${esc(mediaSourceLabel(m.source))}</span>
+          <span>${fmtSize(m.size)}</span>
+          ${m.duration ? `<span>${fmtDur(m.duration)}</span>` : ''}
+          <span>${esc(m.dir || '')}</span>
+        </div>
+        <div class="mc-ops">
+          <button data-m-action="preview" data-idx="${idx}">预览</button>
+          <button data-m-action="trim" data-idx="${idx}" class="primary">✂️ 截取片段</button>
+          <button data-m-action="viral" data-idx="${idx}" class="primary">爆款复刻</button>
+          <button data-m-action="narratoai" data-idx="${idx}">AI 解说</button>
+          <button data-m-action="hypit" data-idx="${idx}">Hypit 剪辑</button>
+          <a href="${esc(m.url)}&download=1" target="_blank" rel="noopener"><button>下载</button></a>
+          <button data-m-action="delmedia" data-idx="${idx}" class="danger">删除</button>
+        </div>
+      </div>
+    </div>`).join('');
+  grid.querySelectorAll('[data-m-action]').forEach(b => {
+    b.onclick = () => mediaAction(b.dataset.mAction, Number(b.dataset.idx));
+  });
+}
+
+async function mediaAction(action, idx) {
+  const m = state.media[idx];
+  if (!m) return;
+  if (action === 'preview' || action === 'trim') {
+    openMediaPreview(m);
+    return;
+  }
+  if (action === 'delmedia') {
+    if (!confirm(`确定永久删除媒体库文件「${m.name}」吗？\n\n大小：${fmtSize(m.size)}\n将同时删除服务器上的视频文件（不可恢复），并清理对应的下载记录。`)) return;
+    try {
+      await api('/api/media?path=' + encodeURIComponent(m.path), { method: 'DELETE' });
+      toast('已删除：' + m.name);
+      await refreshMedia();
+      refreshDownloads();
+      refreshLinkDownloads();
+    } catch (e) { toast('删除失败：' + e.message); }
+    return;
+  }
+  if (action === 'viral') {
+    setView('viral');
+    const modeSel = $('#pipeMode');
+    if (modeSel) { modeSel.value = 'reference'; if (typeof togglePipeFields === 'function') togglePipeFields(); }
+    setTimeout(() => { const el = $('#pipeSrc'); if (el) el.value = m.path; }, 50);
+    toast('已选择原视频到「模式 A 无水印原视频」，再选一个参考爆款视频就可以开始复刻');
+    return;
+  }
+  if (action === 'narratoai') {
+    try {
+      const res = await api('/api/media/to_narratoai', { method: 'POST', body: JSON.stringify({ path: m.path }) });
+      toast('已发送到 NarratoAI 视频列表：' + res.name + '（在原生工作台里选择它即可）');
+      openProject('narratoai', 'native');
+    } catch (e) { toast('发送失败：' + e.message); }
+    return;
+  }
+  if (action === 'hypit') {
+    try {
+      const name = osBase(m.name).replace(/\.[^.]+$/, '');
+      const res = await api('/api/media/to_hypit', { method: 'POST', body: JSON.stringify({ path: m.path, name }) });
+      toast('已创建 Hypit 项目：' + res.name);
+      openProject('hypit', 'projects');
+      refreshHypit();
+    } catch (e) { toast('创建 Hypit 项目失败：' + e.message); }
+  }
+}
+
+const trimState = { path: '', name: '', lastResult: null, previewingRange: false };
+
+function fmtSec1(t) {
+  t = Math.max(0, Number(t) || 0);
+  const m = Math.floor(t / 60);
+  const s = t - m * 60;
+  return String(m).padStart(2, '0') + ':' + s.toFixed(1).padStart(4, '0');
+}
+
+function openMediaPreview(m) {
+  const v = $('#mediaModalVideo');
+  trimState.path = m.path;
+  trimState.name = m.name || '';
+  trimState.lastResult = null;
+  trimState.previewingRange = false;
+  $('#mediaModalTitle').textContent = m.name;
+  $('#trimName').value = '';
+  $('#trimName').placeholder = '截取后文件名（默认：截取_' + (m.name || '').replace(/\.[^.]+$/, '') + '_起-止.mp4）';
+  $('#trimStart').value = '0';
+  $('#trimEnd').value = '';
+  $('#trimMsg').textContent = '';
+  $('#trimMsg').className = 'msg';
+  $('#trimDoneOps').classList.add('hidden');
+  $('#trimSaveBtn').disabled = false;
+  $('#trimSaveBtn').textContent = '✂️ 截取并保存到媒体库';
+  v.src = m.url;
+  $('#mediaModal').classList.remove('hidden');
+  v.currentTime = 0;
+  v.play().catch(() => {});
+  refreshWebConverts();
+}
+
+$('#mediaModalVideo').addEventListener('loadedmetadata', () => {
+  const v = $('#mediaModalVideo');
+  const d = Number(v.duration) || 0;
+  if (!$('#trimEnd').value) {
+    // 默认先填前 60 秒，防止长片误截整集
+    $('#trimEnd').value = (d > 60 ? 60 : d).toFixed(1);
+  }
+  $('#trimCurTime').textContent = '当前 ' + fmtSec1(v.currentTime) + ' / ' + fmtSec1(d);
+});
+
+$('#mediaModalVideo').addEventListener('timeupdate', () => {
+  const v = $('#mediaModalVideo');
+  $('#trimCurTime').textContent = '当前 ' + fmtSec1(v.currentTime) + ' / ' + fmtSec1(v.duration);
+  if (trimState.previewingRange) {
+    const endVal = parseFloat($('#trimEnd').value);
+    if (endVal > 0 && v.currentTime >= endVal - 0.05) {
+      v.pause();
+      trimState.previewingRange = false;
+      $('#trimMsg').textContent = '试播结束（已到终点 ' + endVal.toFixed(1) + 's）';
+      $('#trimMsg').className = 'msg';
+    }
+  }
+});
+
+$('#trimSetStart').onclick = () => {
+  const v = $('#mediaModalVideo');
+  $('#trimStart').value = (v.currentTime || 0).toFixed(2);
+  toast('起点已设为 ' + (v.currentTime || 0).toFixed(2) + ' 秒');
+};
+$('#trimSetEnd').onclick = () => {
+  const v = $('#mediaModalVideo');
+  $('#trimEnd').value = (v.currentTime || 0).toFixed(2);
+  toast('终点已设为 ' + (v.currentTime || 0).toFixed(2) + ' 秒');
+};
+$('#trimSeekStart').onclick = () => {
+  const v = $('#mediaModalVideo');
+  const s = Math.max(0, parseFloat($('#trimStart').value) || 0);
+  trimState.previewingRange = false;
+  v.currentTime = s;
+  v.play().catch(() => {});
+};
+$('#trimSeekEnd').onclick = () => {
+  const v = $('#mediaModalVideo');
+  const e = Math.max(0, parseFloat($('#trimEnd').value) || 0);
+  trimState.previewingRange = false;
+  v.currentTime = Math.max(0, e - 3);
+  v.play().catch(() => {});
+};
+document.querySelectorAll('[data-trim-dur]').forEach(b => {
+  b.onclick = () => {
+    const v = $('#mediaModalVideo');
+    const add = Number(b.dataset.trimDur) || 60;
+    const s = Math.max(0, parseFloat($('#trimStart').value) || 0);
+    const maxD = Number(v.duration) || (s + add);
+    const e = Math.min(maxD, s + add);
+    $('#trimEnd').value = e.toFixed(2);
+    v.currentTime = s;
+    trimState.previewingRange = true;
+    v.play().catch(() => {});
+  };
+});
+$('#trimPreviewRange').onclick = () => {
+  const v = $('#mediaModalVideo');
+  const s = Math.max(0, parseFloat($('#trimStart').value) || 0);
+  const e = parseFloat($('#trimEnd').value);
+  if (!(e > s)) { $('#trimMsg').textContent = '请先设置终点，或点「打点设为终点」'; $('#trimMsg').className = 'msg err'; return; }
+  v.currentTime = s;
+  trimState.previewingRange = true;
+  $('#trimMsg').textContent = `正在试播 ${s.toFixed(1)}s → ${e.toFixed(1)}s（共 ${(e - s).toFixed(1)} 秒），到终点自动暂停`;
+  $('#trimMsg').className = 'msg';
+  v.play().catch(() => {});
+};
+
+$('#trimSaveBtn').onclick = async () => {
+  const s = Math.max(0, parseFloat($('#trimStart').value) || 0);
+  const e = parseFloat($('#trimEnd').value);
+  const msg = $('#trimMsg');
+  if (!(e > s)) { msg.textContent = '终点必须大于起点'; msg.className = 'msg err'; return; }
+  const btn = $('#trimSaveBtn');
+  btn.disabled = true;
+  btn.textContent = '截取转码中…（大文件请稍候）';
+  msg.textContent = `正在截取 ${s.toFixed(1)}s ~ ${e.toFixed(1)}s（${(e - s).toFixed(1)} 秒），后台转码中，请不要关闭弹窗…`;
+  msg.className = 'msg';
+  try {
+    const res = await api('/api/media/trim', {
+      method: 'POST',
+      body: JSON.stringify({
+        path: trimState.path, start: s, end: e,
+        name: ($('#trimName').value || '').trim(),
+        scale_mode: $('#trimScaleMode').value,
+      }),
+    });
+    trimState.lastResult = res;
+    msg.textContent = `✅ 已保存到媒体库：${res.name}（时长 ${res.duration}s，大小 ${fmtSize(res.size)}）`;
+    msg.className = 'msg ok';
+    $('#trimDoneOps').classList.remove('hidden');
+    await refreshMedia();
+  } catch (err) {
+    msg.textContent = '截取失败：' + err.message;
+    msg.className = 'msg err';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '✂️ 截取并保存到媒体库';
+  }
+};
+
+$('#trimPreviewSaved').onclick = () => {
+  const r = trimState.lastResult;
+  if (!r) return;
+  const v = $('#mediaModalVideo');
+  trimState.previewingRange = false;
+  v.src = r.url;
+  $('#trimStart').value = '0';
+  $('#trimEnd').value = String(r.duration);
+  $('#mediaModalTitle').textContent = '截取成品预览：' + r.name;
+  v.currentTime = 0;
+  v.play().catch(() => {});
+};
+
+async function sendTrimmedToPipe(which) {
+  const r = trimState.lastResult;
+  if (!r) return;
+  try { await refreshMedia(); } catch (e) {}
+  const sel = $(which === 'ref' ? '#pipeRef' : '#pipeSrc');
+  if (sel) {
+    if (!Array.from(sel.options).some(o => o.value === r.path)) {
+      const opt = document.createElement('option');
+      opt.value = r.path; opt.textContent = r.name + '（刚截取）';
+      sel.appendChild(opt);
+    }
+    sel.value = r.path;
+  }
+  $('#mediaModalClose').click();
+  setView('viral');
+  const modeSel = $('#pipeMode');
+  if (modeSel) { modeSel.value = 'reference'; if (typeof togglePipeFields === 'function') togglePipeFields(); }
+  toast(which === 'ref' ? '已填入「参考爆款视频」，再选好无水印原视频即可开始' : '已填入「无水印原视频」，再选好参考爆款视频即可开始');
+}
+$('#trimUseAsRef').onclick = () => sendTrimmedToPipe('ref');
+$('#trimUseAsSrc').onclick = () => sendTrimmedToPipe('src');
+
+let webConvItems = [];
+let webConvPrevStatus = {};
+
+async function refreshWebConverts() {
+  try {
+    const res = await api('/api/media/web_converts');
+    webConvItems = res.items || [];
+    let newlyDone = false;
+    for (const j of webConvItems) {
+      if (j.status === 'done' && webConvPrevStatus[j.id] && webConvPrevStatus[j.id] !== 'done') newlyDone = true;
+      webConvPrevStatus[j.id] = j.status;
+    }
+    if (newlyDone) refreshMedia();
+    renderWebConverts();
+  } catch (e) {}
+}
+
+function renderWebConverts() {
+  const box = $('#webConvList');
+  if (!box) return;
+  if (!webConvItems.length) { box.innerHTML = ''; return; }
+  const labelMap = { queued: '排队中', running: '转码中', done: '已完成', failed: '失败' };
+  box.innerHTML = webConvItems.slice(0, 6).map(j => {
+    const cls = j.status === 'done' ? 'ok' : (j.status === 'failed' ? 'err' : (j.status === 'running' ? 'warn' : ''));
+    return `<div style="padding:8px 0;border-top:1px solid var(--line);font-size:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span><span class="badge ${cls}">${labelMap[j.status] || j.status}</span> ${esc(j.src_name)} → <b>${esc(j.resolution_label)}</b></span>
+        <span>${j.status === 'running' || j.status === 'queued' ? `${Number(j.progress || 0).toFixed(1)}%` : ''}</span>
+      </div>
+      ${j.status === 'running' || j.status === 'queued' ? `<div class="progress" style="margin-top:6px"><div style="width:${j.progress || 0}%"></div></div>` : ''}
+      ${j.status === 'done' && j.result ? `<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button data-webconv-play="${esc(j.result.path)}" data-webconv-url="${esc(j.result.url)}" data-webconv-dur="${j.result.duration}" class="primary">▶ 播放这个网页版</button>
+        <span class="hint" style="margin:0">${fmtSize(j.result.size)} ｜ ${j.result.duration}s</span>
+      </div>` : ''}
+      ${j.error ? `<div style="color:var(--err);margin-top:4px">${esc(j.error)}</div>` : ''}
+    </div>`;
+  }).join('');
+  box.querySelectorAll('[data-webconv-play]').forEach(b => {
+    b.onclick = () => {
+      const v = $('#mediaModalVideo');
+      const p = b.dataset.webconvPath;
+      trimState.path = p;
+      trimState.previewingRange = false;
+      v.src = b.dataset.webconvUrl;
+      $('#trimStart').value = '0';
+      $('#trimEnd').value = String(b.dataset.webconvDur || '');
+      $('#trimMsg').textContent = '正在播放转换后的网页版，可直接拖动进度条打点、截取片段';
+      $('#trimMsg').className = 'msg ok';
+      v.currentTime = 0;
+      v.play().catch(() => {});
+    };
+  });
+}
+
+$('#webConvStartBtn').onclick = async () => {
+  if (!trimState.path) { toast('请先打开一个视频预览'); return; }
+  const btn = $('#webConvStartBtn');
+  btn.disabled = true;
+  try {
+    await api('/api/media/to_web_h264', {
+      method: 'POST',
+      body: JSON.stringify({ path: trimState.path, resolution: $('#webConvRes').value }),
+    });
+    toast('已加入后台转码队列，完成后会出现在媒体库～');
+    await refreshWebConverts();
+  } catch (e) {
+    toast('提交转码失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+};
+setInterval(() => {
+  const modalOpen = !$('#mediaModal').classList.contains('hidden');
+  const hasActive = webConvItems.some(j => j.status === 'running' || j.status === 'queued');
+  if (modalOpen || hasActive) refreshWebConverts();
+}, 2000);
+
+function toggleModalZoom(forceOn) {
+  const box = $('#mediaModalBox');
+  const on = typeof forceOn === 'boolean' ? forceOn : !box.classList.contains('wide-media');
+  box.classList.toggle('wide-media', on);
+  box.classList.toggle('focus-media', on);
+  $('#mediaZoomBtn').textContent = on ? '↙ 还原窗口' : '🔍 放大画面';
+  return on;
+}
+
+$('#mediaZoomBtn').onclick = () => toggleModalZoom();
+
+$('#mediaFullscreenBtn').onclick = async () => {
+  const v = $('#mediaModalVideo');
+  try {
+    if (v.requestFullscreen) {
+      await v.requestFullscreen();
+    } else if (v.webkitRequestFullscreen) {
+      v.webkitRequestFullscreen();
+    } else if (v.webkitEnterFullscreen) {
+      v.webkitEnterFullscreen();
+    } else {
+      throw new Error('no fullscreen api');
+    }
+  } catch (e) {
+    toggleModalZoom(true);
+    toast('当前浏览器不支持原生全屏，已为你切换为放大画面模式');
+  }
+};
+$('#mediaModalVideo').addEventListener('dblclick', () => {
+  const v = $('#mediaModalVideo');
+  if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); }
+  else if (v.requestFullscreen) { v.requestFullscreen().catch(() => {}); }
+});
+
+$('#mediaModalClose').onclick = () => {
+  const v = $('#mediaModalVideo');
+  trimState.previewingRange = false;
+  v.pause(); v.removeAttribute('src'); v.load();
+  toggleModalZoom(false);
+  $('#mediaModal').classList.add('hidden');
+};
+$('#mediaModal').onclick = (e) => { if (e.target === $('#mediaModal')) $('#mediaModalClose').click(); };
+$('#refreshMediaBtn').onclick = refreshMedia;
+
+// hypit
+async function refreshHypit() {
+  try {
+    const res = await api('/api/hypit/projects');
+    state.hypitProjects = res.items || [];
+    renderHypitProjects();
+  } catch (e) {}
+}
+
+async function createHypitProject() {
+  const msg = $('#hypitMsg');
+  msg.textContent = ''; msg.className = 'msg';
+  const path = ($('#hypitMediaSelect') && $('#hypitMediaSelect').value) || '';
+  if (!path) { msg.textContent = '请先选择一个视频（可先在媒体库/下载里获取）'; msg.className = 'msg err'; return; }
+  try {
+    const name = ($('#hypitName').value || '').trim() || osBase(path).replace(/\.[^.]+$/, '');
+    const res = await api('/api/hypit/projects', { method: 'POST', body: JSON.stringify({ path, name }) });
+    msg.textContent = '已创建 Hypit 项目：' + res.name; msg.className = 'msg ok';
+    $('#hypitName').value = '';
+    refreshHypit();
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+}
+
+function renderHypitProjects() {
+  const box = $('#hypitProjects');
+  if (!box) return;
+  const items = state.hypitProjects;
+  if (!items.length) { box.innerHTML = '<div class="empty" style="padding:24px">还没有 Hypit 项目</div>'; return; }
+  const statusLabel = { ready: '待构建', building: '构建中', done: '已完成', failed: '失败' };
+  box.innerHTML = items.map(p => {
+    const cls = p.status === 'done' ? 'ok' : (p.status === 'failed' ? 'err' : (p.status === 'building' ? 'warn' : ''));
+    return `<div class="dl-card">
+      <div class="top">
+        <span class="badge ${cls}">${statusLabel[p.status] || p.status}</span>
+        <span class="name">${esc(p.name)}</span>
+        ${p.has_input ? '<span class="badge">已关联视频</span>' : ''}
+        ${p.build_id ? `<span class="badge">${esc(p.build_id)}</span>` : ''}
+      </div>
+      ${p.error ? `<div class="meta" style="color:var(--err)">错误：${esc(p.error)}</div>` : ''}
+      ${p.output_url ? `<video class="out-video" src="${esc(p.output_url)}" controls preload="metadata"></video>` : ''}
+      <div class="ops">
+        ${p.status !== 'building' ? `<button data-hypit-build="${esc(p.name)}" class="primary">${p.output_url ? '重新构建' : '构建成片'}</button>` : '<span class="badge warn">构建中…</span>'}
+        ${p.output_url ? `<a href="${esc(p.output_url)}&download=1" target="_blank" rel="noopener"><button>下载成片</button></a>` : ''}
+        <button data-hypit-del="${esc(p.name)}" class="danger">删除项目</button>
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('[data-hypit-build]').forEach(b => b.onclick = async () => {
+    const name = b.dataset.hypitBuild;
+    try {
+      await api('/api/hypit/projects/' + encodeURIComponent(name) + '/build', { method: 'POST', body: JSON.stringify({}) });
+      toast('已开始构建 Hypit 项目：' + name);
+      refreshHypit();
+    } catch (e) { toast(e.message); }
+  });
+  box.querySelectorAll('[data-hypit-del]').forEach(b => b.onclick = async () => {
+    const name = b.dataset.hypitDel;
+    if (!confirm('确定删除 Hypit 项目「' + name + '」吗？')) return;
+    try { await api('/api/hypit/projects/' + encodeURIComponent(name), { method: 'DELETE' }); refreshHypit(); } catch (e) { toast(e.message); }
+  });
+}
+$('#hypitCreateBtn').onclick = createHypitProject;
+$('#hypitRefreshBtn').onclick = refreshHypit;
+// NarratoAI 原生工作台 iframe 刷新按钮（不再内嵌自研表单，点击卡片直接展示官方原生工作台完整界面）
+$('#naReloadFrameBtn').onclick = () => {
+  const f = $('#narratoaiFrame');
+  if (f) f.src = (f.dataset.src || '/narratoai/?embed=true') + '&t=' + Date.now();
+};
+
+// ---------------- AI config & unified pipeline ----------------
+async function refreshAIConfig() {
+  try {
+    const res = await api('/api/ai/config');
+    const c = res.config || {};
+    $('#aiLlmBase').value = c.llm_base_url || '';
+    $('#aiLlmKey').value = c.llm_api_key || '';
+    $('#aiLlmModel').value = c.llm_model || '';
+    $('#aiLlmVision').value = c.llm_vision_model || '';
+    $('#aiTtsProvider').value = c.tts_provider || 'openai';
+    $('#aiTtsBase').value = c.tts_base_url || '';
+    $('#aiTtsKey').value = c.tts_api_key || '';
+    $('#aiTtsModel').value = c.tts_model || 'tts-1';
+    $('#aiTtsVoice').value = c.tts_voice || 'alloy';
+    $('#aiAsrModel').value = c.asr_model || 'base';
+  } catch (e) {}
+}
+
+function collectAIConfigForm() {
+  return {
+    llm_base_url: $('#aiLlmBase').value.trim(),
+    llm_api_key: $('#aiLlmKey').value.trim(),
+    llm_model: $('#aiLlmModel').value.trim(),
+    llm_vision_model: $('#aiLlmVision').value.trim(),
+    tts_provider: $('#aiTtsProvider').value,
+    tts_base_url: $('#aiTtsBase').value.trim(),
+    tts_api_key: $('#aiTtsKey').value.trim(),
+    tts_model: $('#aiTtsModel').value.trim(),
+    tts_voice: $('#aiTtsVoice').value.trim(),
+    asr_model: $('#aiAsrModel').value,
+  };
+}
+
+async function saveAIConfig() {
+  const msg = $('#aiCfgMsg');
+  try {
+    const res = await api('/api/ai/config', { method: 'POST', body: JSON.stringify(collectAIConfigForm()) });
+    msg.textContent = res.narratoai_synced ? '已保存，并已同步到 NarratoAI ✅' : ('已保存（' + (res.narratoai_msg || '未同步 NarratoAI') + '）');
+    msg.className = 'msg ok';
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+}
+
+async function testAI(target) {
+  const el = target === 'llm' ? $('#aiTestLlmMsg') : $('#aiTestTtsMsg');
+  el.textContent = '测试中…'; el.style.color = '';
+  try {
+    const res = await api('/api/ai/test', { method: 'POST', body: JSON.stringify({ target, config: collectAIConfigForm() }) });
+    if (res.ok) { el.textContent = res.message || 'OK'; el.style.color = 'var(--ok)'; }
+    else { el.textContent = res.error || '失败'; el.style.color = 'var(--err)'; }
+  } catch (e) { el.textContent = e.message; el.style.color = 'var(--err)'; }
+}
+
+$('#aiSaveCfgBtn').onclick = saveAIConfig;
+$('#aiTestLlmBtn').onclick = () => testAI('llm');
+$('#aiTestTtsBtn').onclick = () => testAI('tts');
+
+function togglePipeFields() {
+  const m = $('#pipeMode').value;
+  $('#pipeRefFields').classList.toggle('hidden', m !== 'reference');
+  $('#pipeRefWrap').classList.toggle('hidden', m !== 'reference');
+  $('#pipeNarratoaiFields').classList.toggle('hidden', m !== 'narratoai');
+  syncOstModeUI();
+}
+$('#pipeMode').onchange = togglePipeFields;
+
+const SAMPLE_INTRO_TEXT = '注意看，接下来这段故事里，每个人的选择都让人意想不到。';
+function syncOstModeUI(prefill) {
+  const modeEl = $('#pipeOstMode');
+  if (!modeEl) return;
+  const isIntro = modeEl.value === 'intro_only';
+  $('#pipeOrigDurWrap').classList.toggle('hidden', !isIntro);
+  const cs = $('#pipeCustomScript');
+  if (isIntro && prefill && cs && !cs.value.trim()) {
+    cs.value = SAMPLE_INTRO_TEXT;
+  }
+}
+$('#pipeOstMode').onchange = () => {
+  const v = $('#pipeOstMode').value;
+  syncOstModeUI(true);
+  if (v === 'intro_only') {
+    if ($('#pipeMask').checked) {
+      $('#pipeMask').checked = false;
+      toast('已自动关闭「遮挡原片字幕」，让电视剧原话段保留原片字幕（也可在高级设置重新勾选）');
+    } else {
+      toast('已切换为「只在开头解说 + 后面电视剧原声」模式，可在下方修改开头解说词与原声时长');
+    }
+  }
+};
+$('#pipeCustomScript').addEventListener('input', () => {
+  const v = $('#pipeCustomScript').value || '';
+  if (/^[ \t]*(?:\[?原声\]?|【原声】)/m.test(v) && $('#pipeMask').checked) {
+    $('#pipeMask').checked = false;
+  }
+});
+
+async function startAIPipeline() {
+  const msg = $('#pipeMsg');
+  msg.textContent = ''; msg.className = 'msg';
+  const mode = $('#pipeMode').value;
+  const src = $('#pipeSrc').value || '';
+  const ref = $('#pipeRef').value || '';
+  if (!src) { msg.textContent = '请选择无水印原视频（可先在媒体库上传或下载）'; msg.className = 'msg err'; return; }
+  if (mode === 'reference' && !ref) { msg.textContent = '模式 A 需要选择参考爆款视频'; msg.className = 'msg err'; return; }
+  if (mode === 'narratoai' && $('#pipeOstMode').value === 'intro_only' && !$('#pipeCustomScript').value.trim()) {
+    msg.textContent = '选择「开头解说+后面原声」时，请先在「手动粘贴解说文案」框写一句开头解说词'; msg.className = 'msg err'; return;
+  }
+  try {
+    const body = {
+      mode, name: $('#pipeName').value.trim(),
+      reference_path: ref, source_path: src,
+      max_duration: Math.max(0, Number($('#pipeMaxMin').value || 0) * 60),
+      max_segments: Number($('#pipeMaxSegs').value || 20),
+      segment_count: Number($('#pipeSegCount').value || 8),
+      rewrite: $('#pipeRewrite').checked,
+      custom_script: $('#pipeCustomScript').value,
+      ost_mode: $('#pipeOstMode') ? $('#pipeOstMode').value : 'all_narration',
+      orig_segment_dur: Number($('#pipeOrigDur') ? $('#pipeOrigDur').value || 60 : 60),
+      prompt: $('#pipePrompt').value.trim(),
+      voice_mix: $('#pipeVoiceMix').value,
+      transition: $('#pipeTransition').value,
+      aspect: $('#pipeAspect').value,
+      fit: $('#pipeFit').value,
+      resolution: $('#pipeResolution') ? $('#pipeResolution').value : '720p',
+      subtitle: {
+        font_size: Number($('#pipeFontSize').value || 38),
+        fill: $('#pipeFill').value, stroke: $('#pipeStroke').value,
+        box: $('#pipeBox').checked, y_pos: $('#pipeYPos').value,
+        mask_original: $('#pipeMask').checked,
+      },
+    };
+    const res = await api('/api/ai/jobs', { method: 'POST', body: JSON.stringify(body) });
+    msg.textContent = '已创建 AI 流水线任务 #' + res.job.id + '，下方实时显示进度';
+    msg.className = 'msg ok';
+    refreshAIPipeJobs();
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err'; }
+}
+
+async function refreshAIPipeJobs() {
+  try {
+    const res = await api('/api/ai/jobs');
+    state.aiJobs = res.items || [];
+    renderAIPipeJobs();
+  } catch (e) {}
+}
+
+function renderAIJobsInto(box, items, emptyTip) {
+  if (!box) return;
+  if (!items.length) {
+    box.innerHTML = `<div class="empty" style="padding:26px">${emptyTip}</div>`;
+    return;
+  }
+  const modeLabel = { reference: '参考文案+配音复刻', narratoai: 'NarratoAI 解说' };
+  const stLabel = { queued: '排队中', running: '运行中', done: '已完成', failed: '失败' };
+  box.innerHTML = items.map(j => {
+    let segs = [];
+    try { segs = JSON.parse(j.script_json || '[]'); } catch (e) {}
+    const segLines = segs.map((s, i) => `<div style="padding:3px 0;color:#cbd5e1;font-size:12px">${i + 1}. ${s.timestamp ? '<span style="color:var(--muted)">[' + esc(s.timestamp) + ']</span> ' : ''}${esc(s.text || s.narration || '')}${s.src_start !== undefined ? `<span style="color:var(--muted)"> → 原片 ${Number(s.src_start).toFixed(1)}s 起 ${Number(s.dur || 0).toFixed(1)}s</span>` : ''}</div>`).join('');
+    const cls = j.status === 'done' ? 'ok' : (j.status === 'failed' ? 'err' : (j.status === 'running' ? 'warn' : ''));
+    return `<div class="dl-card">
+      <div class="top">
+        <span class="badge ${cls}">${stLabel[j.status] || j.status}</span>
+        <span class="badge ai">${modeLabel[j.mode] || j.mode}</span>
+        <span class="name">${esc(j.name || ('任务 #' + j.id))}</span>
+      </div>
+      <div class="meta">进度 ${j.progress || 0}%${j.message ? ' ｜ ' + esc(j.message) : ''}</div>
+      ${j.status === 'running' || j.status === 'queued' ? `<div class="progress"><div style="width:${j.progress || 0}%"></div></div>` : ''}
+      ${segs.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--accent);font-size:12px">展开查看文案（${segs.length} 段）</summary><div style="margin-top:6px;max-height:240px;overflow-y:auto">${segLines}</div></details>` : ''}
+      ${j.output_url ? `<video class="out-video" src="${esc(j.output_url)}" controls preload="metadata"></video>` : ''}
+      ${j.error ? `<div class="meta" style="color:var(--err);white-space:pre-wrap">错误：${esc(j.error)}</div>` : ''}
+      <div class="ops">
+        ${j.status === 'failed' ? `<button data-ai-retry="${j.id}" class="primary">重试</button>` : ''}
+        ${j.output_url ? `<a href="${esc(j.output_url)}&download=1" target="_blank" rel="noopener"><button>下载成片</button></a>` : ''}
+        <button data-ai-del="${j.id}" class="danger">删除任务和成片</button>
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('[data-ai-retry]').forEach(b => b.onclick = async () => {
+    try { await api('/api/ai/jobs/' + b.dataset.aiRetry + '/retry', { method: 'POST', body: JSON.stringify({}) }); toast('已重新加入队列'); refreshAIPipeJobs(); } catch (e) { toast(e.message); }
+  });
+  box.querySelectorAll('[data-ai-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('确定删除这个 AI 任务吗？会同时删除生成的成片和临时工程文件。')) return;
+    try { await api('/api/ai/jobs/' + b.dataset.aiDel, { method: 'DELETE' }); refreshAIPipeJobs(); refreshMedia(); } catch (e) { toast(e.message); }
+  });
+}
+
+function renderAIPipeJobs() {
+  const box = $('#aiJobsList');
+  if (!box) return;
+  const labelEl = $('#aiJobsFilterLabel');
+  if (labelEl && state.pipeTaskFilter) {
+    labelEl.textContent = (state.pipeTaskFilter === 'reference' ? '模式 A 爆款复刻任务' : '模式 B NarratoAI 解说任务') + (state.pipeTaskShowAll ? '（当前显示全部队列）' : '');
+  }
+  const allItems = state.aiJobs || [];
+  const items = (state.pipeTaskFilter && !state.pipeTaskShowAll) ? allItems.filter(j => j.mode === state.pipeTaskFilter) : allItems;
+  const tip = allItems.length ? '当前模式下还没有任务（可点上方「查看全部队列任务」查看其他模式的运行任务）' : '还没有任务，在上方填写好参数点「开始执行流水线」';
+  renderAIJobsInto(box, items, tip);
+}
+$('#pipeStartBtn').onclick = startAIPipeline;
+$('#pipeRefreshBtn').onclick = () => { refreshAIPipeJobs(); };
+togglePipeFields();
+
+// ---------------- boot ----------------
+refreshStatus();
+setInterval(() => {
+  refreshStatus();
+  if (state.status && state.status.auth_state === 'authorizationStateReady') {
+    if (state.status.chats_loading) {
+      api('/api/chats').then(res => {
+        state.chats = res.chats || [];
+        state.chatsLoading = res.loading;
+        if (!res.loading) { state.status.chats_loading = false; renderChatList(); }
+      }).catch(() => {});
+    }
+  }
+}, 2000);
+setInterval(refreshDownloads, 1500);
+refreshDownloads();
+setInterval(refreshLinkDownloads, 1500);
+refreshLinkDownloads();
+$('#linkDirText').textContent = '/data/downloads/galaxy';
+$('#dlDirText').textContent = '/data/downloads/tg-videos';
+refreshMedia();
+refreshAIConfig();
+refreshAIPipeJobs();
+setInterval(() => {
+  if (state.view === 'viral') { refreshAIPipeJobs(); }
+  if (state.view === 'hypit_projects') { refreshHypit(); }
+}, 2500);
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "hypit-workspace",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hypit/hypit": "latest"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild", "koffi"]
+  }
+}

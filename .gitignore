@@ -1,0 +1,39 @@
+# 运行时 / 敏感数据
+config.toml
+config.toml.bak*
+*.bak
+*.bak-*
+data/
+storage/
+logs/
+.venv/
+venv/
+node_modules/
+projects/
+server.pid
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+.idea/
+.vscode/
+.streamlit/
+
+# 媒体与生成产物
+resource/scripts/*.json
+resource/srt/*.srt
+resource/videos/*.mp4
+resource/videos/*.mov
+resource/videos/*.mkv
+resource/songs/*.mp3
+resource/songs/*.flac
+resource/fonts/*.otf
+resource/fonts/*.ttf
+resource/fonts/*.ttc
+*.sqlite
+*.db
+*.db-wal
+*.db-shm
+
+# 隧道凭据
+*.pem
