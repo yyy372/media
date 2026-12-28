@@ -220,6 +220,33 @@ def _resolve_item_time_range(item: dict, current_time: float) -> Tuple[Optional[
     return None, current_time
 
 
+def _read_tts_subtitle_entries(subtitle_path: str, start_offset: float, seg_start: float, seg_end: float):
+    """读取单段 TTS 生成的字幕（如豆包对齐结果），平移到成片时间轴。"""
+    if not subtitle_path or not os.path.isfile(subtitle_path):
+        return []
+    try:
+        content = open(subtitle_path, "r", encoding="utf-8", errors="ignore").read()
+    except Exception:
+        return []
+    blocks = []
+    for m in re.finditer(
+        r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*\n(.+?)(?:\n\s*\n|\Z)",
+        content,
+        re.S,
+    ):
+        h1, m1, s1, ms1, h2, m2, s2, ms2 = (int(m.group(i)) for i in range(1, 9))
+        t1 = h1 * 3600 + m1 * 60 + s1 + ms1 / 1000.0
+        t2 = h2 * 3600 + m2 * 60 + s2 + ms2 / 1000.0
+        text = " ".join(line.strip() for line in m.group(9).strip().splitlines() if line.strip())
+        if not text:
+            continue
+        cs = max(seg_start, min(seg_end, start_offset + t1))
+        ce = max(cs + 0.05, min(seg_end, start_offset + t2))
+        if ce > cs:
+            blocks.append((cs, ce, text))
+    return blocks
+
+
 def _build_narration_subtitle_entries(
     list_script: Sequence[dict],
     include_ost: Iterable[int],
@@ -238,13 +265,19 @@ def _build_narration_subtitle_entries(
         if ost not in include_ost_set:
             continue
 
-        chunks = split_narration(item.get("narration", ""), max_chars=max_chars)
-        if not chunks:
-            continue
-
         start, end = time_range
         segment_duration = end - start
         if segment_duration <= 0:
+            continue
+
+        # 优先使用 TTS 引擎返回的字级/词级对齐字幕（如豆包 Seed TTS 3.0 alignment）
+        aligned = _read_tts_subtitle_entries(item.get("subtitle"), start, start, end)
+        if aligned:
+            entries.extend(aligned)
+            continue
+
+        chunks = split_narration(item.get("narration", ""), max_chars=max_chars)
+        if not chunks:
             continue
 
         chunk_duration = segment_duration / len(chunks)

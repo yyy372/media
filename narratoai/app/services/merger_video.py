@@ -372,16 +372,23 @@ def process_single_video(
     command.extend(['-i', input_path])
 
     # 处理音频
+    has_audio_stream = check_video_has_audio(input_path)
     if not keep_audio:
-        command.extend(['-an'])  # 移除音频
+        # 即使 OST=0 也要补一条等长静音轨，避免拼接时后续原声被提前吸走
+        command.extend([
+            '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+            '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '128k', '-shortest',
+        ])
     else:
         # 检查输入视频是否有音频流
-        has_audio = check_video_has_audio(input_path)
-        if has_audio:
-            command.extend(['-c:a', 'aac', '-b:a', '128k'])  # 音频编码为AAC
+        if has_audio_stream:
+            command.extend(['-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2'])  # 音频编码为AAC
         else:
-            logger.warning(f"视频 {input_path} 没有音频流，将会忽略音频设置")
-            command.extend(['-an'])  # 没有音频流时移除音频设置
+            logger.warning(f"视频 {input_path} 没有音频流，补静音轨以保持时间轴")
+            command.extend([
+                '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+                '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '128k', '-shortest',
+            ])
 
     # 视频处理参数：缩放并添加填充以保持比例
     scale_filter = f"scale={target_width}:{target_height}:force_original_aspect_ratio=decrease"

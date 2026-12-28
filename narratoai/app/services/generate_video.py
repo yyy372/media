@@ -1089,6 +1089,7 @@ def _build_ffmpeg_merge_command(
         )
         audio_labels.append(f"[{label}]")
 
+    voice_label = ""
     if _has_existing_file(audio_path):
         voice_input_index = next_input_index
         next_input_index += 1
@@ -1099,6 +1100,7 @@ def _build_ffmpeg_merge_command(
             f"asetpts=PTS-STARTPTS[{label}]"
         )
         audio_labels.append(f"[{label}]")
+        voice_label = f"[{label}]"
 
     if _has_existing_file(bgm_path) and bgm_volume > 0:
         bgm_input_index = next_input_index
@@ -1106,22 +1108,45 @@ def _build_ffmpeg_merge_command(
         input_args.extend(["-stream_loop", "-1", "-i", bgm_path])
         fade_start = max(0.0, duration - 3.0)
         label = f"a{len(audio_labels)}"
+        bgm_raw = f"bgm_raw_{len(audio_labels)}"
         audio_filters.append(
             f"[{bgm_input_index}:a]volume={bgm_volume},atrim=0:{duration_arg},"
             f"afade=t=out:st={_format_ffmpeg_float(fade_start)}:d=3,"
-            f"asetpts=PTS-STARTPTS[{label}]"
+            f"asetpts=PTS-STARTPTS[{bgm_raw}]"
         )
-        audio_labels.append(f"[{label}]")
+        if voice_label and _ffmpeg_filter_available("sidechaincompress"):
+            # 解说出现时自动压低 BGM（侧链闪避），停顿时回升
+            voice_mix = f"voice_mix_{len(audio_labels)}"
+            voice_sc = f"voice_sc_{len(audio_labels)}"
+            # 把已加入的 voice 标签改为可分流标签
+            for idx, flt in enumerate(audio_filters):
+                if flt.endswith(voice_label):
+                    audio_filters[idx] = flt[:-len(voice_label)] + f"[{voice_mix}]"
+                    break
+            audio_labels = [f"[{voice_mix}]" if x == voice_label else x for x in audio_labels]
+            audio_filters.append(f"[{voice_mix}]asplit=2[{voice_mix}_mix][{voice_sc}]")
+            audio_filters.append(
+                f"[{bgm_raw}][{voice_sc}]sidechaincompress=threshold=0.03:ratio=8:"
+                f"attack=20:release=300:makeup=1[{label}]"
+            )
+            audio_labels = [f"[{voice_mix}_mix]" if x == f"[{voice_mix}]" else x for x in audio_labels]
+            audio_labels.append(f"[{label}]")
+        else:
+            audio_filters.append(f"[{bgm_raw}]anull[{label}]")
+            audio_labels.append(f"[{label}]")
 
+    audio_tail = ""
+    if audio_labels and _ffmpeg_filter_available("loudnorm"):
+        audio_tail = ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100"
     if len(audio_labels) == 1:
         audio_filters.append(
-            f"{audio_labels[0]}atrim=0:{duration_arg},asetpts=PTS-STARTPTS[aout]"
+            f"{audio_labels[0]}atrim=0:{duration_arg},asetpts=PTS-STARTPTS{audio_tail}[aout]"
         )
     elif len(audio_labels) > 1:
         audio_filters.append(
             f"{''.join(audio_labels)}amix=inputs={len(audio_labels)}:"
             f"duration=longest:dropout_transition=0:normalize=0,"
-            f"atrim=0:{duration_arg},asetpts=PTS-STARTPTS[aout]"
+            f"atrim=0:{duration_arg},asetpts=PTS-STARTPTS{audio_tail}[aout]"
         )
 
     valid_subtitle = bool(

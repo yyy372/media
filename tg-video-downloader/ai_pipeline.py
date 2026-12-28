@@ -27,7 +27,7 @@ DEFAULT_AI_CONFIG = {
     "tts_model": "tts-1",
     "tts_voice": "alloy",
     "tts_speed": 1.0,
-    "asr_model": "base",
+    "asr_model": "small",
     "asr_language": "zh",
     "subtitle_font_size": 38,
     "subtitle_fill": "#ffffff",
@@ -137,6 +137,63 @@ def test_llm_connection(cfg):
 
 def test_tts_connection(cfg):
     provider = cfg.get("tts_provider") or "openai"
+    _tts_base = (cfg.get("tts_base_url") or "").strip()
+    if provider == "openai" and ("voice.cn-beijing.volces.com" in _tts_base or "/api/v3/text-to-speech" in _tts_base):
+        provider = "doubaotts"
+    if provider == "doubaotts":
+        import base64
+        import uuid
+        base = (cfg.get("tts_base_url") or "https://voice.cn-beijing.volces.com").strip().rstrip("/")
+        if not base.startswith("http"):
+            base = "https://" + base
+        voice = (cfg.get("tts_voice") or "multi_male_taocheng_v3_uranus_bigtts").strip()
+        if not re.match(r"^[A-Za-z0-9_\-]+$", voice):
+            voice = "multi_male_taocheng_v3_uranus_bigtts"
+        if "/text-to-speech/" in base and base.endswith("/streaming"):
+            url = base.replace("{voice_id}", voice)
+        elif base.endswith("/api/v3"):
+            url = f"{base}/text-to-speech/{voice}/streaming"
+        else:
+            url = f"{base}/api/v3/text-to-speech/{voice}/streaming"
+        key = (cfg.get("tts_api_key") or "").strip()
+        if not key:
+            return {"ok": False, "error": "请填写豆包语音 TTS API Key（X-Api-Key）"}
+        body = json.dumps({
+            "text": "配音测试",
+            "model_id": (cfg.get("tts_model") or "doubao-seed-tts-3.0").strip().lower(),
+            "enable_subtitle": True,
+            "output_format": {"format": "mp3", "sample_rate": 24000},
+            "voice_settings": {"speed": 1.0, "volume": 1.0, "pitch": 0},
+        }, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=body, method="POST", headers={
+            "X-Api-Key": key, "Content-Type": "application/json", "X-Request-Id": str(uuid.uuid4()),
+        })
+        try:
+            total = 0
+            with urllib.request.urlopen(req, timeout=40) as r:
+                for raw_line in r:
+                    line = raw_line.decode("utf-8", "ignore").strip()
+                    if not line:
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except Exception:
+                        continue
+                    if ev.get("event") == "audio" and ev.get("audio"):
+                        total += len(base64.b64decode(ev["audio"]))
+                    elif ev.get("event") == "error":
+                        err = ev.get("error") or {}
+                        return {"ok": False, "error": f"豆包 TTS 错误: {err.get('code')} - {err.get('message')}"}
+                    elif ev.get("event") == "final":
+                        break
+            if total < 100:
+                return {"ok": False, "error": "豆包 TTS 返回空音频"}
+            return {"ok": True, "message": f"豆包语音 TTS 3.0 连接成功（收到 {total} 字节音频）"}
+        except urllib.error.HTTPError as e:
+            return {"ok": False, "error": f"HTTP {e.code}: {e.read().decode('utf-8', 'ignore')[:200]}"}
+        except Exception as e:
+            return {"ok": False, "error": f"连接失败: {e}"}
+
     if provider == "edge_tts":
         out = os.path.join(tempfile.gettempdir(), f"edge_tts_test_{int(time.time())}.mp3")
         code = f"import asyncio, edge_tts; asyncio.run(edge_tts.Communicate('配音测试成功', voice={json.dumps(cfg.get('tts_voice') or 'zh-CN-XiaoyiNeural')}).save({json.dumps(out)}))"

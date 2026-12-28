@@ -12,11 +12,46 @@ import os
 import subprocess
 import json
 import hashlib
+import shutil
 from loguru import logger
 from typing import Dict, List, Optional
 from pathlib import Path
 
 from app.utils import ffmpeg_utils
+from app.services.segment_guard import (
+    _probe_duration as _guard_probe_duration,
+    detect_scene_cuts,
+    fit_audio_to_duration,
+    plan_clip_window,
+)
+
+CLIP_CACHE_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "storage", "cache", "clips",
+)
+
+
+def _format_ffmpeg_time(seconds: float) -> str:
+    seconds = max(0.0, float(seconds))
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = seconds % 60
+    return f"{hours:02d}:{minutes:02d}:{secs:06.3f}"
+
+
+def _clip_cache_key(source_path: str, start: float, duration: float, ost: int,
+                    video_speed: float, audio_volume, encoder_config: Dict) -> str:
+    try:
+        st = os.stat(source_path)
+        file_sig = f"{st.st_size}|{int(st.st_mtime)}"
+    except OSError:
+        file_sig = ""
+    raw = "|".join([
+        os.path.abspath(source_path), file_sig, f"{start:.3f}", f"{duration:.3f}",
+        str(ost), f"{float(video_speed or 1.0):.4f}", str(audio_volume),
+        str(encoder_config.get("video_codec")), str(encoder_config.get("audio_codec")),
+    ])
+    return hashlib.md5(raw.encode("utf-8")).hexdigest()
 
 def parse_timestamp(timestamp: str) -> tuple:
     """
@@ -802,7 +837,9 @@ def _build_ffmpeg_command_with_audio_control(
     end_time: str,
     encoder_config: Dict[str, str],
     hwaccel_args: List[str] = None,
-    remove_audio: bool = False
+    remove_audio: bool = False,
+    video_speed: float = 1.0,
+    audio_volume: Optional[float] = None,
 ) -> List[str]:
     """
     构建支持音频控制的FFmpeg命令
@@ -831,6 +868,11 @@ def _build_ffmpeg_command_with_audio_control(
     # 快速定位输入文件，避免长视频从头解码到目标片段
     _append_fast_seek_input(cmd, input_path, start_time, end_time)
 
+    # 画面轻微减速（用于让画面覆盖更长的 TTS 配音，避免越界穿帮）
+    if abs(float(video_speed or 1.0) - 1.0) > 0.005:
+        safe_speed = max(0.5, min(2.0, float(video_speed)))
+        cmd.extend(["-vf", f"setpts=PTS/{safe_speed:.6f},fps=30"])
+
     # 视频编码器设置
     cmd.extend(["-c:v", encoder_config["video_codec"]])
 
@@ -840,9 +882,11 @@ def _build_ffmpeg_command_with_audio_control(
         cmd.extend(["-an"])  # -an 表示不包含音频流
         logger.debug("OST=0: 移除音频流")
     else:
-        # OST=1,2: 保持原声
+        # OST=1,2: 保持原声（OST=2 自动压低原声音量，给解说让位）
         cmd.extend(["-c:a", encoder_config["audio_codec"]])
         cmd.extend(["-ar", "44100", "-ac", "2"])
+        if audio_volume is not None and abs(float(audio_volume) - 1.0) > 0.005:
+            cmd.extend(["-af", f"volume={float(audio_volume):.3f}"])
         logger.debug("OST=1/2: 保持原声")
 
     # 像素格式
@@ -948,6 +992,27 @@ def clip_video_unified(
 
     logger.info(f"📹 开始统一视频裁剪，总共{total_clips}个片段，源视频{len(video_source_paths)}个")
 
+    # 预计算每个源视频的时长、镜头切点，以及脚本各段起点（用于防止越界/重画）
+    video_meta = {}
+    for vp in video_source_paths:
+        dur = _guard_probe_duration(vp)
+        cuts = detect_scene_cuts(vp)
+        video_meta[vp] = (dur, cuts)
+        logger.info(f"🎬 源视频 {os.path.basename(vp)}: 时长 {dur:.2f}s, 检测到镜头切点 {len(cuts)} 个")
+
+    starts_by_video = {}
+    for item in script_list:
+        try:
+            sp = _resolve_script_video_path(item, video_source_paths)
+            st_str, _ = parse_timestamp(item["timestamp"])
+            starts_by_video.setdefault(sp, []).append(
+                (_ffmpeg_time_to_seconds(st_str), item.get("_id"))
+            )
+        except Exception:
+            continue
+
+    os.makedirs(CLIP_CACHE_DIR, exist_ok=True)
+
     for i, script_item in enumerate(script_list, 1):
         _id = script_item.get("_id")
         ost = script_item.get("OST", 0)
@@ -960,24 +1025,89 @@ def clip_video_unified(
         )
 
         try:
-            if ost == 0:  # 纯解说片段
-                output_path = _process_narration_only_segment(
-                    source_video_path, script_item, tts_map, output_dir,
-                    encoder_config, hwaccel_args
-                )
-            elif ost == 1:  # 纯原声片段
-                output_path = _process_original_audio_segment(
-                    source_video_path, script_item, output_dir,
-                    encoder_config, hwaccel_args
-                )
-            elif ost == 2:  # 解说+原声混合片段
-                output_path = _process_mixed_segment(
-                    source_video_path, script_item, tts_map, output_dir,
-                    encoder_config, hwaccel_args
-                )
-            else:
+            if ost not in (0, 1, 2):
                 logger.warning(f"未知的OST类型: {ost}，跳过片段 {_id}")
                 continue
+
+            start_str, end_str = parse_timestamp(timestamp)
+            start_s = _ffmpeg_time_to_seconds(start_str)
+            script_end_s = _ffmpeg_time_to_seconds(end_str)
+            video_dur, scene_cuts = video_meta.get(source_video_path, (0.0, []))
+            if start_s >= video_dur - 0.1:
+                raise RuntimeError(f"片段起点 {start_s:.2f}s 超出视频时长 {video_dur:.2f}s")
+
+            # 找同视频里下一个片段的起点，避免 TTS 变长后侵入下一段造成画面重复
+            next_start = None
+            for st, other_id in starts_by_video.get(source_video_path, []):
+                if other_id == _id:
+                    continue
+                if st > start_s + 0.05 and (next_start is None or st < next_start):
+                    next_start = st
+
+            tts_item = tts_map.get(_id)
+            tts_dur = float(tts_item.get("duration") or 0.0) if tts_item else None
+            plan = plan_clip_window(
+                start=start_s,
+                script_end=script_end_s,
+                tts_duration=tts_dur,
+                ost=ost,
+                video_duration=video_dur,
+                scene_cuts=scene_cuts,
+                next_start=next_start,
+            )
+            clip_dur = max(0.1, float(plan["clip_duration"]))
+            logger.info(
+                f"🧭 片段 ID:{_id} 适配方案: {plan['reason']} | 原计划 "
+                f"{script_end_s - start_s:.2f}s -> 实际 {clip_dur:.2f}s, "
+                f"画面速度 {plan['video_speed']:.3f}, 配音倍率 {plan['tts_speed']:.3f}"
+            )
+
+            # 配音过长时，生成适配后的配音文件供音轨合并使用
+            if plan.get("fit_tts") and tts_item and tts_item.get("audio_file"):
+                src_audio = tts_item["audio_file"]
+                dst_audio = os.path.join(
+                    os.path.dirname(src_audio),
+                    f"fit_{_safe_output_id(_id)}_{clip_dur:.2f}.wav",
+                )
+                fit_audio_to_duration(src_audio, dst_audio, clip_dur)
+                tts_item["fitted_audio_file"] = dst_audio
+
+            ffmpeg_start = _format_ffmpeg_time(start_s)
+            ffmpeg_end = _format_ffmpeg_time(start_s + clip_dur)
+            safe_start = ffmpeg_start.replace(":", "-").replace(".", "-")
+            safe_end = ffmpeg_end.replace(":", "-").replace(".", "-")
+            prefix = {0: "ost0", 1: "ost1", 2: "ost2"}[ost]
+            output_filename = f"{prefix}_{_safe_output_id(_id)}_vid_{safe_start}@{safe_end}.mp4"
+            output_path = os.path.join(output_dir, output_filename)
+
+            audio_volume = 0.35 if ost == 2 else None
+            cache_key = _clip_cache_key(
+                source_video_path, start_s, clip_dur, ost,
+                plan["video_speed"], audio_volume, encoder_config,
+            )
+            cache_file = os.path.join(CLIP_CACHE_DIR, cache_key + ".mp4")
+            if os.path.isfile(cache_file) and os.path.getsize(cache_file) > 0:
+                shutil.copy2(cache_file, output_path)
+                logger.info(f"♻️  片段 ID:{_id} 命中缓存，直接复用")
+            else:
+                cmd = _build_ffmpeg_command_with_audio_control(
+                    source_video_path, output_path, ffmpeg_start, ffmpeg_end,
+                    encoder_config, hwaccel_args,
+                    remove_audio=(ost == 0),
+                    video_speed=plan["video_speed"],
+                    audio_volume=audio_volume,
+                )
+                success = execute_ffmpeg_with_fallback(
+                    cmd, timestamp, source_video_path, output_path,
+                    ffmpeg_start, ffmpeg_end,
+                )
+                if not success:
+                    output_path = None
+                elif os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
+                    try:
+                        shutil.copy2(output_path, cache_file)
+                    except Exception:
+                        pass
 
             if output_path and os.path.exists(output_path) and os.path.getsize(output_path) > 0:
                 result[_id] = output_path
@@ -989,7 +1119,7 @@ def clip_video_unified(
 
         except Exception as e:
             failed_clips.append(f"ID:{_id}, OST:{ost}")
-            logger.error(f"❌ [{i}/{total_clips}] 片段处理异常: OST={ost}, ID={_id}, 错误: {str(e)}")
+            logger.error(f"❌ [{i}/{total_clips}] 片段处理异常: OST={ost}, ID:{_id}, 错误: {str(e)}")
 
     # 最终统计
     logger.info(f"📊 统一视频裁剪完成: 成功 {success_count}/{total_clips}, 失败 {len(failed_clips)}")

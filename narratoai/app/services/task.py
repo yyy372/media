@@ -467,7 +467,7 @@ def start_subclip(task_id: str, params: VideoClipParams, subclip_path_videos: di
     )
 
     # 更新 list_script 中的时间戳和路径信息
-    tts_clip_result = {tts_result['_id']: tts_result['audio_file'] for tts_result in tts_results}
+    tts_clip_result = {tts_result['_id']: (tts_result.get('fitted_audio_file') or tts_result['audio_file']) for tts_result in tts_results}
     subclip_clip_result = {
         tts_result['_id']: tts_result['subtitle_file'] for tts_result in tts_results
     }
@@ -769,7 +769,7 @@ def start_subclip_unified(task_id: str, params: VideoClipParams):
     )
 
     # 更新 list_script 中的时间戳和路径信息
-    tts_clip_result = {tts_result['_id']: tts_result['audio_file'] for tts_result in tts_results}
+    tts_clip_result = {tts_result['_id']: (tts_result.get('fitted_audio_file') or tts_result['audio_file']) for tts_result in tts_results}
     subclip_clip_result = {
         tts_result['_id']: tts_result['subtitle_file'] for tts_result in tts_results
     }

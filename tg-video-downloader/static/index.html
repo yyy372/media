@@ -312,6 +312,18 @@
         </div>
       </div>
 
+      <div class="proj-card" data-open-proj="replica">
+        <div class="proj-top">
+          <div class="proj-ico" style="background:rgba(52,211,153,.16)">🪞</div>
+          <div><div class="proj-name">解说复刻</div><div class="proj-tagline">照参考视频逐段复刻画面与解说</div></div>
+        </div>
+        <div class="proj-desc">给一个参考解说视频和你的原视频：按参考视频的镜头切点、解说位置与解说文案，逐段匹配画面并合成同款解说成片。</div>
+        <div class="proj-status" id="homeStatus_replica">查询中…</div>
+        <div class="proj-quick">
+          <button data-quick-proj="replica" data-quick-sub="main">开始解说复刻</button>
+        </div>
+      </div>
+
       <div class="proj-card" data-open-proj="narratoai">
         <div class="proj-top">
           <div class="proj-ico" style="background:rgba(167,139,250,.18)">🎬</div>
@@ -403,6 +415,26 @@
 
       <div class="pslot hidden" data-proj="hypit" data-sub="viral" id="slotHypViral"></div>
       <div class="pslot hidden" data-proj="hypit" data-sub="projects" id="slotHypProjects"></div>
+
+      <div class="pslot hidden" data-proj="replica" data-sub="main" id="slotReplicaMain">
+        <div class="card">
+          <h3>🪞 解说复刻 · 按参考视频逐段复刻</h3>
+          <div class="hint" style="margin-bottom:12px">上传/选择参考解说视频与你的原视频素材，系统会检测参考视频的镜头切点与解说时间轴，自动匹配原视频画面，按参考解说的位置和文案生成同款配音与成片。</div>
+          <div class="form-row"><label>参考解说视频</label><select id="repRef" style="min-width:420px"></select><button id="repRefRefreshBtn">🔄 刷新媒体库</button></div>
+          <div class="form-row"><label>我的原视频素材</label><select id="repSrc" style="min-width:420px"></select></div>
+          <div class="form-row"><label>作品名称（可选）</label><input id="repName" placeholder="留空自动命名，如：解说复刻_1226" style="min-width:420px"></div>
+          <div class="form-row"><label>复刻最长时长（分钟，0=完整复刻）</label><input id="repMaxMin" type="number" min="0" step="0.5" value="0" style="width:140px"></div>
+          <div class="form-row"><label>字幕</label><label style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="checkbox" id="repSubtitle" checked> 按参考解说文案与位置烧录字幕</label></div>
+          <div class="form-row"><label>解说文案</label><label style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="checkbox" id="repRewrite"> 允许 LLM 仿写解说文案（默认严格使用参考解说原文）</label></div>
+          <div class="form-row" style="margin-top:14px;gap:10px">
+            <button id="repStartBtn" class="primary">▶ 开始解说复刻</button>
+            <button id="repRefreshBtn">🔄 刷新任务</button>
+            <span id="repMsg" class="msg"></span>
+          </div>
+        </div>
+        <div class="section-title" style="margin-top:16px"><span>解说复刻任务</span></div>
+        <div id="repJobsList"></div>
+      </div>
 
       <div class="pslot hidden" data-proj="media" data-sub="main" id="slotMediaMain"></div>
 
@@ -523,7 +555,8 @@
         <div class="cfg-grid">
           <div class="field"><label>TTS 引擎</label>
             <select id="aiTtsProvider">
-              <option value="openai">OpenAI 兼容语音接口 (/audio/speech，推荐)</option>
+              <option value="doubaotts">豆包语音 TTS 3.0（NarratoAI 同款，X-Api-Key，推荐）</option>
+              <option value="openai">OpenAI 兼容语音接口 (/audio/speech)</option>
               <option value="edge_tts">免费 Edge-TTS（本 VPS 测试被微软 403 风控）</option>
             </select>
           </div>
@@ -541,8 +574,8 @@
         <label style="font-size:13px;color:var(--muted)">本地语音识别 ASR 模型（提取参考片解说词，免 Key）：</label>
         <select id="aiAsrModel">
           <option value="tiny">tiny（最快，精度一般）</option>
-          <option value="base">base（推荐，已预下载）</option>
-          <option value="small">small（更准，较慢）</option>
+          <option value="base">base（已预下载）</option>
+          <option value="small">small（推荐，更准）</option>
         </select>
         <button id="aiSaveCfgBtn" class="primary">保存配置</button>
         <span id="aiCfgMsg" class="hint" style="margin-top:0"></span>
@@ -842,6 +875,12 @@ const PROJECTS = {
       { key: 'records', label: 'TG 下载记录', view: 'downloads', slot: 'slotDlRecords' },
     ],
   },
+  replica: {
+    icon: '🪞', title: '解说复刻', sub: '按参考解说视频的镜头切点、解说位置与文案逐段复刻', defaultSub: 'main', hideSubTabs: true,
+    subs: [
+      { key: 'main', label: '解说复刻', view: 'replica', slot: 'slotReplicaMain' },
+    ],
+  },
   narratoai: {
     icon: '🎬', title: 'NarratoAI', sub: 'NarratoAI 官方原生工作台（完整界面内嵌）', defaultSub: 'native', hideSubTabs: true,
     subs: [
@@ -1102,6 +1141,8 @@ function applyShellView() {
     if (state.project === 'hypit' && sub.key === 'viral') {
       enterPipeWorkspace('reference', 'slotHypViral');
       refreshMedia(); refreshAIConfig();
+    } else if (sub.view === 'replica') {
+      refreshMedia().then(() => { fillMediaSelects(); refreshReplicaJobs(); });
     } else if (sub.view === 'ai') {
       const f = $('#narratoaiFrame');
       if (f && !f.getAttribute('src')) f.src = f.dataset.src || '/narratoai/?embed=true';
@@ -1151,12 +1192,14 @@ function renderHomeStatsDom() {
   const jobs = state.aiJobs || [];
   const naRun = jobs.filter(j => j.mode === 'narratoai' && (j.status === 'running' || j.status === 'queued')).length;
   const hyRun = jobs.filter(j => j.mode === 'reference' && (j.status === 'running' || j.status === 'queued')).length;
+  const repRun = jobs.filter(j => j.mode === 'commentary' && (j.status === 'running' || j.status === 'queued')).length;
   const stripDisk = $('#stripDisk');
-  if (stripDisk) stripDisk.textContent = `下载中任务：${dlActive + lkActive} 个 ｜ AI 流水线活跃：${naRun + hyRun} 个 ｜ 媒体素材：${(state.media || []).length} 个`;
+  if (stripDisk) stripDisk.textContent = `下载中任务：${dlActive + lkActive} 个 ｜ AI 流水线活跃：${naRun + hyRun + repRun} 个 ｜ 媒体素材：${(state.media || []).length} 个`;
 
   const setTxt = (id, txt, cls) => { const el = $(id); if (el) { el.textContent = txt; if (cls) el.style.color = cls; } };
   const dlEl = $('#homeStatus_dl');
   if (dlEl) dlEl.innerHTML = `<span style="color:${tgOk ? '#34d399' : '#fbbf24'}">${tgOk ? '● TG 已连接：' + esc(tgName) : '● TG 未登录'}</span> · 下载中 ${dlActive + lkActive} 个 · 记录 <span id="dlCount">${(state.downloads || []).length}</span>`;
+  setTxt('#homeStatus_replica', `● 按参考逐段复刻 · 复刻任务活跃 ${repRun} 个`, '#6ee7b7');
   setTxt('#homeStatus_narratoai', `● 原生服务运行中 · 解说任务活跃 ${naRun} 个`, '#c4b5fd');
   setTxt('#homeStatus_hypit', `● 本地 Runtime 就绪 · 复刻任务活跃 ${hyRun} 个`, '#f9a8d4');
   setTxt('#homeStatus_media', `● 媒体库共 ${(state.media || []).length} 个素材`, '#fbbf24');
@@ -2114,6 +2157,21 @@ function renderRules() {
 }
 
 // ---------------- downloads ----------------
+function mediaDownloadUrl(path) {
+  return '/api/media/stream?path=' + encodeURIComponent(path) + '&download=1';
+}
+
+function triggerLocalDownload(url, filename) {
+  const a = document.createElement('a');
+  a.href = url;
+  if (filename) a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 1500);
+  toast('已开始下载到本地' + (filename ? '：' + filename : ''));
+}
+
 async function refreshDownloads() {
   try {
     const res = await api('/api/downloads');
@@ -2146,11 +2204,17 @@ function renderDownloads() {
       ${r.error ? `<div class="meta" style="color:var(--err)">错误：${esc(r.error)}</div>` : ''}
       <div class="ops">
         ${r.status === 'failed' ? `<button data-retry="${r.id}" class="primary">重试</button>` : ''}
+        ${r.local_path ? `<button data-local-dl="${r.id}" class="primary">⬇ 下载到本地</button>` : ''}
         ${r.local_path ? `<button data-del-file="${r.id}" class="danger" title="同时删除 VPS 上的视频文件和这条记录">删除视频</button>` : ''}
         <button data-del-dl="${r.id}" class="danger">删除记录</button>
       </div>
     </div>`;
   }).join('');
+  list.querySelectorAll('[data-local-dl]').forEach(b => b.onclick = () => {
+    const r = (state.downloads || []).find(x => String(x.id) === String(b.dataset.localDl));
+    if (!r) return;
+    triggerLocalDownload('/api/downloads/' + r.id + '/download', r.file_name || '');
+  });
   list.querySelectorAll('[data-retry]').forEach(b => b.onclick = async () => {
     try { await api('/api/downloads/' + b.dataset.retry + '/retry', { method: 'POST', body: JSON.stringify({}) }); toast('已重新加入队列'); refreshDownloads(); }
     catch (e) { toast(e.message); }
@@ -2398,11 +2462,17 @@ function renderLinkDownloads() {
       ${r.error ? `<div class="meta" style="color:var(--err)">错误：${esc(r.error)}</div>` : ''}
       <div class="ops">
         ${r.status === 'failed' ? `<button data-link-retry="${r.id}" class="primary">重试</button>` : ''}
+        ${r.local_path ? `<button data-link-local-dl="${r.id}" class="primary">⬇ 下载到本地</button>` : ''}
         ${r.local_path ? `<button data-link-del-file="${r.id}" class="danger" title="同时删除 VPS 上的文件和这条记录">删除文件</button>` : ''}
         <button data-link-del="${r.id}" class="danger">删除记录</button>
       </div>
     </div>`;
   }).join('');
+  list.querySelectorAll('[data-link-local-dl]').forEach(b => b.onclick = () => {
+    const r = (state.linkDownloads || []).find(x => String(x.id) === String(b.dataset.linkLocalDl));
+    if (!r) return;
+    triggerLocalDownload('/api/link/downloads/' + r.id + '/download', r.file_name || r.title || '');
+  });
   list.querySelectorAll('[data-link-retry]').forEach(b => b.onclick = async () => {
     try { await api('/api/link/downloads/' + b.dataset.linkRetry + '/retry', { method: 'POST', body: JSON.stringify({}) }); toast('已重新加入队列'); refreshLinkDownloads(); }
     catch (e) { toast(e.message); }
@@ -2502,7 +2572,7 @@ async function refreshMedia() {
 
 function fillMediaSelects() {
   const opts = state.media.map(m => `<option value="${esc(m.path)}">${esc(m.name)} (${fmtSize(m.size)})</option>`).join('');
-  ['#hypitMediaSelect', '#pipeRef', '#pipeSrc'].forEach(sel => {
+  ['#hypitMediaSelect', '#pipeRef', '#pipeSrc', '#repRef', '#repSrc'].forEach(sel => {
     const el = $(sel);
     if (!el) return;
     const cur = el.value;
@@ -3104,19 +3174,35 @@ async function startAIPipeline() {
 
 async function refreshAIPipeJobs() {
   try {
+    if (_hasPlayingVideo($('#aiJobsList'))) return; // 正在播放时不重绘
     const res = await api('/api/ai/jobs');
     state.aiJobs = res.items || [];
     renderAIPipeJobs();
   } catch (e) {}
 }
 
+function _jobsListSignature(items) {
+  return (items || []).map(j => [j.id, j.status, j.progress, j.message, j.output_url, j.error].join('|')).join(';');
+}
+
+function _hasPlayingVideo(box) {
+  if (!box) return false;
+  return Array.from(box.querySelectorAll('video')).some(v => !v.paused && !v.ended && v.currentTime > 0);
+}
+
 function renderAIJobsInto(box, items, emptyTip) {
   if (!box) return;
+  const sig = _jobsListSignature(items);
+  if (box.dataset.jobsSig === sig) return;
+  box.dataset.jobsSig = sig;
   if (!items.length) {
     box.innerHTML = `<div class="empty" style="padding:26px">${emptyTip}</div>`;
     return;
   }
-  const modeLabel = { reference: '参考文案+配音复刻', narratoai: 'NarratoAI 解说' };
+  const playingVideos = Array.from(box.querySelectorAll('video'))
+    .filter(v => !v.paused && !v.ended && v.currentTime > 0)
+    .map(v => ({ src: v.getAttribute('src'), t: v.currentTime }));
+  const modeLabel = { reference: '参考文案+配音复刻', narratoai: 'NarratoAI 解说', commentary: '解说复刻' };
   const stLabel = { queued: '排队中', running: '运行中', done: '已完成', failed: '失败' };
   box.innerHTML = items.map(j => {
     let segs = [];
@@ -3141,12 +3227,19 @@ function renderAIJobsInto(box, items, emptyTip) {
       </div>
     </div>`;
   }).join('');
+  // 进度刷新重绘后恢复正在播放的视频位置，避免播放被重置
+  playingVideos.forEach(pv => {
+    const v = Array.from(box.querySelectorAll('video')).find(x => x.getAttribute('src') === pv.src);
+    if (v) {
+      try { v.currentTime = pv.t; v.play().catch(() => {}); } catch (e) {}
+    }
+  });
   box.querySelectorAll('[data-ai-retry]').forEach(b => b.onclick = async () => {
-    try { await api('/api/ai/jobs/' + b.dataset.aiRetry + '/retry', { method: 'POST', body: JSON.stringify({}) }); toast('已重新加入队列'); refreshAIPipeJobs(); } catch (e) { toast(e.message); }
+    try { await api('/api/ai/jobs/' + b.dataset.aiRetry + '/retry', { method: 'POST', body: JSON.stringify({}) }); toast('已重新加入队列'); refreshAIPipeJobs(); if (typeof refreshReplicaJobs === 'function') refreshReplicaJobs(); } catch (e) { toast(e.message); }
   });
   box.querySelectorAll('[data-ai-del]').forEach(b => b.onclick = async () => {
     if (!confirm('确定删除这个 AI 任务吗？会同时删除生成的成片和临时工程文件。')) return;
-    try { await api('/api/ai/jobs/' + b.dataset.aiDel, { method: 'DELETE' }); refreshAIPipeJobs(); refreshMedia(); } catch (e) { toast(e.message); }
+    try { await api('/api/ai/jobs/' + b.dataset.aiDel, { method: 'DELETE' }); refreshAIPipeJobs(); refreshMedia(); if (typeof refreshReplicaJobs === 'function') refreshReplicaJobs(); } catch (e) { toast(e.message); }
   });
 }
 
@@ -3165,6 +3258,50 @@ function renderAIPipeJobs() {
 $('#pipeStartBtn').onclick = startAIPipeline;
 $('#pipeRefreshBtn').onclick = () => { refreshAIPipeJobs(); };
 togglePipeFields();
+
+// ---------------- 解说复刻 ----------------
+async function refreshReplicaJobs() {
+  try {
+    const box = $('#repJobsList');
+    if (_hasPlayingVideo(box)) return; // 正在播放时不刷新列表，避免视频元素被重建
+    const res = await api('/api/ai/jobs');
+    state.aiJobs = res.items || [];
+    const items = state.aiJobs.filter(j => j.mode === 'commentary');
+    renderAIJobsInto(box, items, '还没有解说复刻任务，选好参考解说视频和原视频后点「开始解说复刻」');
+  } catch (e) {}
+}
+
+async function startReplicaJob() {
+  const msg = $('#repMsg');
+  try {
+    const ref = $('#repRef').value;
+    const src = $('#repSrc').value;
+    if (!ref) throw new Error('请选择参考解说视频');
+    if (!src) throw new Error('请选择我的原视频素材');
+    msg.textContent = '正在提交任务…';
+    msg.className = 'msg';
+    const body = {
+      mode: 'commentary',
+      reference_path: ref,
+      source_path: src,
+      name: $('#repName').value.trim(),
+      max_duration: Math.max(0, Number($('#repMaxMin').value || 0)) * 60,
+      rewrite: $('#repRewrite').checked,
+      subtitle: { enabled: $('#repSubtitle').checked },
+    };
+    const res = await api('/api/ai/jobs', { method: 'POST', body: JSON.stringify(body) });
+    msg.textContent = '已创建解说复刻任务 #' + res.job.id + '，下方实时显示进度';
+    msg.className = 'msg ok';
+    refreshReplicaJobs();
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.className = 'msg err';
+  }
+}
+
+if ($('#repStartBtn')) $('#repStartBtn').onclick = startReplicaJob;
+if ($('#repRefreshBtn')) $('#repRefreshBtn').onclick = () => refreshReplicaJobs();
+if ($('#repRefRefreshBtn')) $('#repRefRefreshBtn').onclick = () => refreshMedia().then(() => { fillMediaSelects(); toast('媒体库已刷新'); });
 
 // ---------------- boot ----------------
 refreshStatus();
@@ -3191,6 +3328,7 @@ refreshAIConfig();
 refreshAIPipeJobs();
 setInterval(() => {
   if (state.view === 'viral') { refreshAIPipeJobs(); }
+  if (state.view === 'replica') { refreshReplicaJobs(); }
   if (state.view === 'hypit_projects') { refreshHypit(); }
 }, 2500);
 </script>

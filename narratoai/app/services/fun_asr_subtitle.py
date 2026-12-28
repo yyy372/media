@@ -152,6 +152,45 @@ def _extract_audio_chunk(source: str, target: str, start=None, duration=None) ->
         raise FunAsrError(f"提取音频失败: {detail_text or '请确认 ffmpeg 可用且文件可读取'}")
 
 
+def _detect_silences(audio_path: str, noise_db: int = -35, min_dur: float = 0.3):
+    """用 ffmpeg silencedetect 找出静音区间 [(start, end), ...]。"""
+    silences = []
+    try:
+        cmd = [
+            _resolve_media_bin("ffmpeg"), "-hide_banner", "-i", audio_path,
+            "-af", f"silencedetect=n={noise_db}dB:d={min_dur}", "-f", "null", "-",
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        cur_start = None
+        for line in (r.stderr or "").splitlines():
+            m = re.search(r"silence_start:\s*([0-9.]+)", line)
+            if m:
+                cur_start = float(m.group(1))
+                continue
+            m = re.search(r"silence_end:\s*([0-9.]+)", line)
+            if m and cur_start is not None:
+                silences.append((cur_start, float(m.group(1))))
+                cur_start = None
+        if cur_start is not None:
+            silences.append((cur_start, cur_start + min_dur))
+    except Exception as e:
+        logger.warning(f"静音检测失败，将按固定时长切分: {e}")
+    return silences
+
+
+def _pick_silence_cut(silences, target: float, lower: float, upper: float) -> float:
+    """在 [lower, upper] 窗口内挑离 target 最近的静音中点，找不到就返回 target。"""
+    best = None
+    best_dist = None
+    for s, e in silences:
+        mid = (s + e) / 2.0
+        if lower <= mid <= upper:
+            dist = abs(mid - target)
+            if best_dist is None or dist < best_dist:
+                best, best_dist = mid, dist
+    return round(best, 3) if best is not None else target
+
+
 def prepare_asr_audio(local_file: str, progress_callback=None):
     """Extract compact audio for upload; split long audio into chunks.
 
@@ -179,15 +218,29 @@ def prepare_asr_audio(local_file: str, progress_callback=None):
             # 没有时长信息时按大小估算分片，每片按 45MB 上限
             chunk_seconds = max(60.0, ASR_CHUNK_SECONDS * MAX_ASR_UPLOAD_SIZE / max(1, audio_size))
             duration = max(chunk_seconds, audio_size / max(1, file_size) * 3600.0)
+
+        # 在接近 30 分钟处优先找静音停顿下刀，避免把一句话拦腰截断
+        silences = _detect_silences(audio_path) if duration > ASR_CHUNK_SECONDS else []
         chunks = []
         start = 0.0
         index = 1
         while start < duration - 0.5:
+            target = start + ASR_CHUNK_SECONDS
+            if target >= duration - 1.0:
+                cut = duration
+            else:
+                cut = _pick_silence_cut(
+                    silences,
+                    target,
+                    max(start + min(60.0, ASR_CHUNK_SECONDS * 0.5), target - 60.0),
+                    min(duration - 0.5, target + 30.0),
+                )
+            chunk_dur = max(1.0, cut - start)
             chunk_path = os.path.join(work_dir, f"audio_{index}.mp3")
-            _extract_audio_chunk(audio_path, chunk_path, start=start, duration=ASR_CHUNK_SECONDS)
+            _extract_audio_chunk(audio_path, chunk_path, start=start, duration=chunk_dur)
             if os.path.getsize(chunk_path) > 0:
                 chunks.append((chunk_path, start))
-            start += ASR_CHUNK_SECONDS
+            start = cut
             index += 1
         if not chunks:
             raise FunAsrError("提取音频失败：未生成可用的音频分片")

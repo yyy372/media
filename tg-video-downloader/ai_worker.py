@@ -200,6 +200,9 @@ def tts_synth(ai_cfg, text, out_wav):
     if not text:
         raise RuntimeError("配音文本为空")
     provider = ai_cfg.get("tts_provider") or "openai"
+    _tts_base = (ai_cfg.get("tts_base_url") or "").strip()
+    if provider == "openai" and ("voice.cn-beijing.volces.com" in _tts_base or "/api/v3/text-to-speech" in _tts_base):
+        provider = "doubaotts"
     os.makedirs(os.path.dirname(out_wav), exist_ok=True)
     tmp_raw = out_wav + ".raw.mp3"
 
@@ -232,6 +235,74 @@ def tts_synth(ai_cfg, text, out_wav):
             raise RuntimeError("TTS 接口返回了空音频")
         with open(tmp_raw, "wb") as f:
             f.write(audio_bytes)
+    elif provider == "doubaotts":
+        import base64
+        import uuid
+        base = (ai_cfg.get("tts_base_url") or "https://voice.cn-beijing.volces.com").strip().rstrip("/")
+        if not base.startswith("http"):
+            base = "https://" + base
+        voice = (ai_cfg.get("tts_voice") or "multi_male_taocheng_v3_uranus_bigtts").strip()
+        if not re.match(r"^[A-Za-z0-9_\-]+$", voice):
+            voice = "multi_male_taocheng_v3_uranus_bigtts"
+        if "/text-to-speech/" in base and base.endswith("/streaming"):
+            url = base.replace("{voice_id}", voice)
+        elif base.endswith("/api/v3"):
+            url = f"{base}/text-to-speech/{voice}/streaming"
+        else:
+            url = f"{base}/api/v3/text-to-speech/{voice}/streaming"
+        key = (ai_cfg.get("tts_api_key") or "").strip()
+        if not key:
+            raise RuntimeError("未配置豆包语音 TTS API Key（X-Api-Key）")
+        try:
+            speed = float(max(0.5, min(2.0, float(ai_cfg.get("tts_speed") or 1.0))))
+        except (TypeError, ValueError):
+            speed = 1.0
+        payload = {
+            "text": text,
+            "model_id": (ai_cfg.get("tts_model") or "doubao-seed-tts-3.0").strip().lower(),
+            "enable_subtitle": True,
+            "output_format": {"format": "mp3", "sample_rate": 24000},
+            "voice_settings": {"speed": speed, "volume": 1.0, "pitch": 0},
+        }
+        req = urllib.request.Request(
+            url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "X-Api-Key": key, "Content-Type": "application/json",
+                "X-Request-Id": str(uuid.uuid4()),
+            },
+            method="POST",
+        )
+        chunks = []
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                for raw_line in r:
+                    line = raw_line.decode("utf-8", "ignore").strip()
+                    if not line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except Exception:
+                        continue
+                    et = event.get("event")
+                    if et == "audio":
+                        b64 = event.get("audio")
+                        if b64:
+                            try:
+                                chunks.append(base64.b64decode(b64))
+                            except Exception:
+                                pass
+                    elif et == "error":
+                        err = event.get("error") or {}
+                        raise RuntimeError(f"豆包 TTS 返回错误: {err.get('code')} - {err.get('message')}")
+                    elif et == "final":
+                        break
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "ignore")[:300]
+            raise RuntimeError(f"TTS 接口返回 HTTP {e.code}: {detail}")
+        if not chunks:
+            raise RuntimeError("豆包 TTS 返回了空音频")
+        with open(tmp_raw, "wb") as f:
+            f.write(b"".join(chunks))
     elif provider == "edge_tts":
         import edge_tts
         voice = ai_cfg.get("tts_voice") or "zh-CN-XiaoyiNeural"
@@ -1089,6 +1160,136 @@ def run_narratoai_mode(ctx):
     return raw_video, summary
 
 
+def _proofread_clauses(ai_cfg, clauses):
+    """用 LLM 只修正 ASR 谐音错别字，保持句数和原意基本不变。"""
+    items = [c for c in clauses if c.get("kind") == "narration"]
+    batch_size = 20
+    for start in range(0, len(items), batch_size):
+        batch = items[start:start + batch_size]
+        texts = [c["text"] for c in batch]
+        prompt = (
+            "下面是从解说视频语音识别得到的文案，可能存在谐音错别字或少量英文误识。"
+            "请只修正明显的错别字和误识别词（例如把“路播”改成“录播”、“独新树”改成“读心术”），"
+            "保持每一条的原意、语气和长度基本不变，不要改写句子，不要增删内容，不要合并或拆分条目。"
+            "只返回与输入等长的 JSON 字符串数组，不要任何解释。\n"
+            + json.dumps(texts, ensure_ascii=False)
+        )
+        try:
+            res = llm_chat(ai_cfg, [
+                {"role": "system", "content": "你是严谨的中文字幕校对员，只做最小必要纠错。"},
+                {"role": "user", "content": prompt},
+            ], temperature=0.1, max_tokens=2048, timeout=90)
+            arr = parse_json_loose(res)
+            if isinstance(arr, dict) and "items" in arr:
+                arr = arr["items"]
+            if isinstance(arr, list) and len(arr) == len(batch):
+                for c, t in zip(batch, arr):
+                    t = str(t or "").strip()
+                    if t and len(t) >= max(2, int(len(c["text"]) * 0.5)) and len(t) <= int(len(c["text"]) * 2.0 + 10):
+                        c["asr_text"] = c["text"]
+                        c["text"] = t
+        except Exception:
+            continue
+    return clauses
+
+
+def run_commentary_mode(ctx):
+    """复刻参考解说视频：按参考镜头切点与解说时间轴重新生成成片。"""
+    from commentary_replica import (
+        align_segments_audio, build_timeline_audio, classify_clauses, match_reference_shots,
+        mux_final, probe, render_shots_video, transcribe_reference, write_replica_srt, write_wav,
+    )
+
+    spec = ctx.spec
+    ai_cfg = ctx.ai_cfg
+    work_dir = ctx.work_dir
+    ref_path = spec["reference_path"]
+    src_path = spec["source_path"]
+    max_dur = float(spec.get("max_duration") or 0)
+
+    ctx.status(2, "分析参考视频与素材信息…")
+    ref_info = probe(ref_path)
+    src_info = probe(src_path)
+    ref_dur = float(ref_info["duration"])
+    src_dur = float(src_info["duration"])
+    eff_dur = min(ref_dur, max_dur) if max_dur > 0 else ref_dur
+
+    shots = match_reference_shots(
+        ref_path, src_path, ref_dur, src_dur, max_dur=max_dur,
+        progress_cb=lambda p, m: ctx.status(2 + int(max(0.0, p - 2) * 36 / 40), m),
+    )
+    ctx.status(38, "音频包络对齐镜头时间轴…")
+    shots = align_segments_audio(
+        ref_path, src_path, shots, eff_dur,
+        progress_cb=lambda p, m: ctx.status(38 + int(max(0.0, p - 10) * 4 / 90), m),
+    )
+    clauses = transcribe_reference(
+        ref_path, eff_dur, ai_cfg, work_dir,
+        progress_cb=lambda p, m: ctx.status(42 + int(max(0.0, p - 10) * 6 / 90), m),
+    )
+    ctx.status(48, "区分参考片中的解说与原声片段…")
+    clauses = classify_clauses(
+        ref_path, src_path, clauses, shots, eff_dur,
+        progress_cb=lambda p, m: ctx.status(48 + int(max(0.0, p - 10) * 8 / 90), m),
+    )
+    if spec.get("proofread", True) and ai_cfg.get("llm_api_key"):
+        ctx.status(56, "LLM 正在校对解说文案错别字…")
+        try:
+            _proofread_clauses(ai_cfg, clauses)
+        except Exception as e:
+            ctx.status(57, f"文案校对失败，保留识别原文: {str(e)[:60]}")
+    if spec.get("rewrite") and ai_cfg.get("llm_api_key"):
+        ctx.status(58, "LLM 正在仿写解说文案…")
+        try:
+            texts = rewrite_script_with_llm(ai_cfg, [c["text"] for c in clauses])
+            for c, t in zip(clauses, texts):
+                if t:
+                    c["tts_text"] = t
+        except Exception as e:
+            ctx.status(58, f"LLM 改写失败，改用参考原文案: {str(e)[:80]}")
+    plan_path = os.path.join(work_dir, "replica_plan.json")
+    with open(plan_path, "w", encoding="utf-8") as f:
+        json.dump({"shots": shots, "clauses": clauses}, f, ensure_ascii=False, indent=2)
+
+    W = int(ref_info["width"]) // 2 * 2
+    H = int(ref_info["height"]) // 2 * 2
+    fps = round(float(ref_info.get("fps") or 30), 3) or 30.0
+    video_path = os.path.join(work_dir, "replica_video.mp4")
+    ctx.status(59, "逐段渲染画面（精确帧对齐）…")
+    render_shots_video(
+        shots, src_path, video_path, W, H, fps, work_dir,
+        progress_cb=lambda p, m: ctx.status(59 + int(max(0.0, p - 5) * 23 / 90), m),
+    )
+
+    ctx.status(82, "合成解说配音并对齐到参考时间轴…")
+    timeline = build_timeline_audio(
+        shots, clauses, src_path, eff_dur, ai_cfg, work_dir, tts_synth,
+        progress_cb=lambda p, m: ctx.status(82 + int(max(0.0, p - 10) * 8 / 90), m),
+    )
+    audio_wav = os.path.join(work_dir, "replica_audio.wav")
+    write_wav(audio_wav, timeline)
+
+    srt_path = ""
+    if (spec.get("subtitle") or {}).get("enabled", True):
+        srt_path = os.path.join(work_dir, "replica_subtitle.srt")
+        write_replica_srt(clauses, srt_path)
+
+    ctx.status(92, "合成最终成片…")
+    final_out = os.path.join(work_dir, "replica_final.mp4")
+    mux_final(video_path, audio_wav, final_out, srt_path, fps=fps, font_size=max(16, int(round(H * 0.028))))
+    summary = [
+        {
+            "text": c.get("tts_text") or c["text"],
+            "timestamp": f"{c['start']:.2f}s-{c['end']:.2f}s",
+            "dur": round(c["end"] - c["start"], 2),
+            "kind": c.get("kind"),
+            "src_start": c.get("src_time"),
+        }
+        for c in clauses
+    ]
+    return final_out, summary
+
+
 def main():
     spec_path = sys.argv[1]
     spec = load_spec(spec_path)
@@ -1105,6 +1306,8 @@ def main():
             raw_video, summary = run_narratoai_mode(ctx)
         elif mode == "reference":
             raw_video, summary = run_reference_mode(ctx)
+        elif mode == "commentary":
+            raw_video, summary = run_commentary_mode(ctx)
         else:
             raise RuntimeError(f"未知流水线模式: {mode}")
         shutil.copy2(raw_video, final_path)

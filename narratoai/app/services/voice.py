@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import re
 import json
+import hashlib
+import shutil
 import traceback
 import edge_tts
 import asyncio
@@ -1277,8 +1279,8 @@ def _doubaotts_v3_tts(
             if not word_text:
                 continue
             try:
-                start_ms = int(round(float(word.get("startTime", 0)) * 1000))
-                end_ms = int(round(float(word.get("endTime", word.get("startTime", 0))) * 1000))
+                start_ms = int(round(float(word.get("startTime", 0)) * 10000000))
+                end_ms = int(round(float(word.get("endTime", word.get("startTime", 0))) * 10000000))
             except (TypeError, ValueError):
                 continue
             if current_start is None:
@@ -1293,7 +1295,7 @@ def _doubaotts_v3_tts(
         if current_text:
             add_subtitle_event(sub_maker, current_start or 0, current_end or 500, current_text)
     if not sub_maker.subs:
-        est_ms = max(800, int(len(text) * 180))
+        est_ms = max(800, int(len(text) * 180)) * 10000
         add_subtitle_event(sub_maker, 0, est_ms, text)
 
     logger.success(f"豆包语音 TTS 3.0 合成成功: {voice_file}")
@@ -1871,6 +1873,12 @@ def tts_multiple(task_id: str, list_script: list, voice_name: str, voice_rate: f
     tts_engine = config.normalize_tts_engine_name(tts_engine)
     voice_name = config.normalize_indextts_voice_prefix(parse_voice_name(voice_name))
     output_dir = utils.task_dir(task_id)
+    os.makedirs(output_dir, exist_ok=True)
+    tts_cache_dir = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "storage", "cache", "tts",
+    )
+    os.makedirs(tts_cache_dir, exist_ok=True)
     tts_results = []
     audio_extension = ".wav" if tts_engine in (
         config.INDEXTTS_ENGINE,
@@ -1889,6 +1897,27 @@ def tts_multiple(task_id: str, list_script: list, voice_name: str, voice_rate: f
             subtitle_file = os.path.join(output_dir, f"subtitle_{timestamp}.srt")
 
             text = item['narration']
+
+            # 片段级 TTS 缓存：文案/引擎/音色/语速不变时直接复用，支持增量重渲染
+            cache_key = hashlib.md5(
+                f"{text}|{tts_engine}|{voice_name}|{voice_rate}|{voice_pitch}".encode("utf-8")
+            ).hexdigest()
+            cache_file = os.path.join(tts_cache_dir, cache_key + audio_extension)
+            if os.path.isfile(cache_file) and os.path.getsize(cache_file) > 0:
+                shutil.copy2(cache_file, audio_file)
+                duration = get_audio_duration_from_file(audio_file)
+                if duration <= 0:
+                    duration = max(1.0, len(text) * 0.25)
+                tts_results.append({
+                    "_id": item['_id'],
+                    "timestamp": item['timestamp'],
+                    "audio_file": audio_file,
+                    "subtitle_file": "",
+                    "duration": duration,
+                    "text": text,
+                })
+                logger.info(f"♻️  TTS 命中缓存: {audio_file}")
+                continue
 
             sub_maker = tts(
                 text=text,
@@ -1917,7 +1946,6 @@ def tts_multiple(task_id: str, list_script: list, voice_name: str, voice_rate: f
                         config.VOXCPM_ENGINE,
                         config.VOXCPM2_ENGINE,
                     )
-                    or tts_engine == "doubaotts"
                 ):
                     # 获取实际音频文件的时长
                     duration = get_audio_duration_from_file(audio_file)
@@ -1951,6 +1979,11 @@ def tts_multiple(task_id: str, list_script: list, voice_name: str, voice_rate: f
                     subtitle_file = ""
                 else:
                     _, duration = create_subtitle(sub_maker=sub_maker, text=text, subtitle_file=subtitle_file)
+                    if not (subtitle_file and os.path.isfile(subtitle_file) and os.path.getsize(subtitle_file) > 0):
+                        subtitle_file = ""
+                        actual_duration = get_audio_duration_from_file(audio_file)
+                        if actual_duration > 0:
+                            duration = actual_duration
 
             tts_results.append({
                 "_id": item['_id'],
@@ -1960,6 +1993,11 @@ def tts_multiple(task_id: str, list_script: list, voice_name: str, voice_rate: f
                 "duration": duration,
                 "text": text,
             })
+            try:
+                if os.path.isfile(audio_file) and os.path.getsize(audio_file) > 0:
+                    shutil.copy2(audio_file, cache_file)
+            except Exception:
+                pass
             logger.info(f"已生成音频文件: {audio_file}")
 
     return tts_results

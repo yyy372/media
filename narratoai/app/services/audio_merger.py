@@ -51,7 +51,12 @@ def merge_audio_files(task_id: str, total_duration: float, list_script: list):
             if segment['audio'] and os.path.exists(segment['audio']):
                 # 加载TTS音频文件
                 tts_audio = AudioSegment.from_file(segment['audio'])
-                
+                try:
+                    fade_ms = min(60, max(0, len(tts_audio) // 4))
+                    if fade_ms > 5:
+                        tts_audio = tts_audio.fade_in(fade_ms).fade_out(fade_ms)
+                except Exception:
+                    pass
                 # 将TTS音频添加到最终音频
                 final_audio = final_audio.overlay(tts_audio, position=current_position * 1000)
             else:
@@ -68,9 +73,16 @@ def merge_audio_files(task_id: str, total_duration: float, list_script: list):
                 current_position += segment['duration']
             continue
 
-    # 保存合并后的音频文件
-    output_audio_path = os.path.join(utils.task_dir(task_id), "merger_audio.mp3")
-    final_audio.export(output_audio_path, format="mp3")
+    # 精确裁到总时长，避免叠加超出导致后续音画漂移
+    target_ms = int(round(total_duration * 1000))
+    if len(final_audio) > target_ms:
+        final_audio = final_audio[:target_ms]
+    elif len(final_audio) < target_ms:
+        final_audio = final_audio + AudioSegment.silent(duration=target_ms - len(final_audio))
+
+    # 输出 wav（pcm）避免 mp3 编码 priming/padding 带来的音画漂移
+    output_audio_path = os.path.join(utils.task_dir(task_id), "merger_audio.wav")
+    final_audio.export(output_audio_path, format="wav")
     logger.info(f"合并后的音频文件已保存: {output_audio_path}")
 
     return output_audio_path

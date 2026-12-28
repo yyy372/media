@@ -1087,6 +1087,24 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._serve_file(fp, download=qs.get("download", ["0"])[0] in ("1", "true"))
             return
+        m = re.match(r"^/api/downloads/(\d+)/download$", path)
+        if m:
+            rec = STORE.get_download(int(m.group(1)))
+            fp = (rec or {}).get("local_path") or ""
+            if not fp or not os.path.isfile(fp):
+                self._send_json(404, {"error": "视频文件不存在（可能已删除）"})
+                return
+            self._serve_file(fp, download=True)
+            return
+        m = re.match(r"^/api/link/downloads/(\d+)/download$", path)
+        if m:
+            rec = STORE.get_link_download(int(m.group(1)))
+            fp = (rec or {}).get("local_path") or ""
+            if not fp or not os.path.isfile(fp):
+                self._send_json(404, {"error": "文件不存在（可能已删除）"})
+                return
+            self._serve_file(fp, download=True)
+            return
         if path == "/api/ai/config":
             self._send_json(200, {"config": AI_CFG_STORE.load()})
             return
@@ -1260,6 +1278,14 @@ class Handler(BaseHTTPRequestHandler):
                     clean[k] = v.strip() if k not in ("llm_api_key", "tts_api_key") else v
                 else:
                     clean[k] = v
+            # 兼容旧页面：豆包地址却保存成 openai 引擎时自动纠正
+            _base = str(clean.get("tts_base_url") or "").strip()
+            if ("voice.cn-beijing.volces.com" in _base or "/api/v3/text-to-speech" in _base):
+                if clean.get("tts_provider", "openai") in ("", "openai"):
+                    clean["tts_provider"] = "doubaotts"
+                _voice = str(clean.get("tts_voice") or "").strip()
+                if _voice and not re.match(r"^[A-Za-z0-9_\-]+$", _voice):
+                    clean["tts_voice"] = "multi_male_taocheng_v3_uranus_bigtts"
             cfg = AI_CFG_STORE.save(clean)
             synced, msg = AI_CFG_STORE.sync_narratoai()
             self._send_json(200, {"ok": True, "config": cfg, "narratoai_synced": synced, "narratoai_msg": msg})
@@ -1281,17 +1307,17 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/ai/jobs":
             mode = body.get("mode")
-            if mode not in ("reference", "narratoai"):
-                self._send_json(400, {"error": "mode 需为 reference 或 narratoai"})
+            if mode not in ("reference", "narratoai", "commentary"):
+                self._send_json(400, {"error": "mode 需为 reference、narratoai 或 commentary"})
                 return
             ref = safe_media_path(body.get("reference_path") or "") if body.get("reference_path") else ""
             src = safe_media_path(body.get("source_path") or "") if body.get("source_path") else ""
-            if mode == "reference":
+            if mode in ("reference", "commentary"):
                 if not ref or not os.path.isfile(ref):
-                    self._send_json(400, {"error": "请选择参考爆款视频"})
+                    self._send_json(400, {"error": "请选择参考解说视频" if mode == "commentary" else "请选择参考爆款视频"})
                     return
             if not src or not os.path.isfile(src):
-                self._send_json(400, {"error": "请选择无水印原视频"})
+                self._send_json(400, {"error": "请选择原视频素材"})
                 return
             sub = body.get("subtitle") or {}
             params = {
@@ -1302,7 +1328,7 @@ class Handler(BaseHTTPRequestHandler):
                 "max_duration": max(0.0, float(body.get("max_duration") or 0)),
                 "max_segments": min(60, max(2, int(body.get("max_segments") or 30))),
                 "segment_count": min(30, max(1, int(body.get("segment_count") or 8))),
-                "rewrite": bool(body.get("rewrite", True)),
+                "rewrite": bool(body.get("rewrite", mode != "commentary")),
                 "custom_script": body.get("custom_script") or "",
                 "ost_mode": body.get("ost_mode") if body.get("ost_mode") in ("all_narration", "intro_only") else "all_narration",
                 "orig_segment_dur": max(2.0, min(3600.0, float(body.get("orig_segment_dur") or 60.0))),
@@ -1315,6 +1341,7 @@ class Handler(BaseHTTPRequestHandler):
                 "fit": body.get("fit") if body.get("fit") in ("cover", "contain") else "cover",
                 "resolution": body.get("resolution") if body.get("resolution") in ("720p", "1080p") else "720p",
                 "subtitle": {
+                    "enabled": bool(sub.get("enabled", True)),
                     "font_size": int(sub.get("font_size") or 38),
                     "fill": sub.get("fill") or "#ffffff",
                     "stroke": sub.get("stroke") or "#000000",
