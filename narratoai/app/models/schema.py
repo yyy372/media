@@ -168,6 +168,7 @@ class VideoClipParams(BaseModel):
     original_subtitle_path: Optional[str] = Field(default="", description="原视频字幕路径")
     original_subtitle_paths: Optional[List[str]] = Field(default=[], description="原视频字幕路径列表")
     video_aspect: Optional[VideoAspect] = Field(default=VideoAspect.portrait.value, description="视频比例")
+    vertical_template: Optional[str] = Field(default="pad", description="竖屏构图模板：pad=上下留黑，blur=背景虚化+居中主体")
     video_language: Optional[str] = Field(default="zh-CN", description="视频语言")
 
     # video_clip_duration: Optional[int] = 5      # 视频片段时长

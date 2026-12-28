@@ -350,6 +350,108 @@ def analyze_short_drama_plot(
     return analysis_result["analysis"]
 
 
+def _split_subtitle_chunks(content: str, max_chars: int = 12000):
+    blocks = re.split(r"\n\s*\n", str(content or ""))
+    chunks, cur = [], []
+    cur_len = 0
+    for block in blocks:
+        if not block.strip():
+            continue
+        if cur and cur_len + len(block) + 2 > max_chars:
+            chunks.append("\n\n".join(cur))
+            cur, cur_len = [], 0
+        cur.append(block)
+        cur_len += len(block) + 2
+    if cur:
+        chunks.append("\n\n".join(cur))
+    return chunks or ([content] if content else [])
+
+
+def _get_text_analyzer(prompt_category: str):
+    text_provider = config.app.get("text_llm_provider", "gemini").lower()
+    return SubtitleAnalyzerAdapter(
+        config.app.get(f"text_{text_provider}_api_key"),
+        config.app.get(f"text_{text_provider}_model_name"),
+        config.app.get(f"text_{text_provider}_base_url"),
+        text_provider,
+        prompt_category=prompt_category,
+    )
+
+
+def _condense_subtitle_content(subtitle_content: str, prompt_category: str, temperature: float = 0.3) -> str:
+    """分层管线第一层：长字幕按块做剧情摘要，再交给后续步骤，避免整集字幕一次塞爆上下文。"""
+    if not config.app.get("llm_chunked_enabled", True):
+        return subtitle_content
+    max_chars = int(config.app.get("llm_chunk_max_chars", 12000) or 12000)
+    if len(subtitle_content) <= max_chars:
+        return subtitle_content
+    chunks = _split_subtitle_chunks(subtitle_content, max_chars=max_chars)
+    if len(chunks) <= 1:
+        return subtitle_content
+    try:
+        analyzer = _get_text_analyzer(prompt_category)
+        summaries = []
+        for idx, chunk in enumerate(chunks, start=1):
+            prompt = (
+                f"以下是第 {idx}/{len(chunks)} 段视频字幕（含时间戳）。请用 200~400 字总结本段剧情要点、"
+                "关键人物动作与情绪转折，保留关键时间戳（如 00:12:30 附近发生什么），不要遗漏高潮/反转。"
+                "只输出总结正文。\n\n" + chunk
+            )
+            summary = analyzer._generate_plain_text(prompt, "你是专业的影视剧情分析师，擅长提炼剧情时间线。", min(float(temperature), 0.3))
+            summaries.append(f"【第 {idx} 段字幕摘要（原文时间范围见段内时间戳）】\n{summary}")
+        condensed = "\n\n".join(summaries)
+        logger.info(f"长字幕分层摘要完成: {len(subtitle_content)} 字 -> {len(condensed)} 字（{len(chunks)} 块）")
+        return condensed
+    except Exception as exc:
+        logger.warning(f"长字幕分层摘要失败，回退使用原字幕: {exc}")
+        return subtitle_content
+
+
+def _match_script_chunked(analyzer, subtitle_content: str, narration_copy: str, scene_suffix: str,
+                          max_chars: int, **kwargs) -> dict:
+    """分层管线第二层：字幕按块分别匹配解说句，再合并去重，降低单次长上下文失真。"""
+    chunks = _split_subtitle_chunks(subtitle_content, max_chars=max_chars)
+    if len(chunks) <= 1:
+        return None
+    all_items = []
+    for idx, chunk in enumerate(chunks, start=1):
+        chunk_input = (
+            chunk + (scene_suffix or "") +
+            f"\n\n【注意】本次只匹配以上第 {idx}/{len(chunks)} 段字幕；"
+            "只输出能在本段字幕中找到对应画面的解说句，时间戳必须取自本段字幕；找不到对应画面的句子不要输出。"
+        )
+        res = analyzer.match_narration_copy_to_script(
+            subtitle_content=chunk_input,
+            narration_copy=narration_copy,
+            **kwargs,
+        )
+        if res.get("status") != "success":
+            continue
+        try:
+            data = parse_and_fix_json(res.get("narration_script") or "")
+            items = data.get("items") if isinstance(data, dict) else None
+            if isinstance(items, list):
+                all_items.extend(items)
+        except Exception as exc:
+            logger.warning(f"第 {idx} 段字幕匹配结果解析失败: {exc}")
+    if not all_items:
+        return None
+    # 按解说句去重（保留首次出现），保持原顺序，后续由 normalize_script_item_order 处理
+    seen = set()
+    merged = []
+    for item in all_items:
+        if not isinstance(item, dict):
+            continue
+        key = re.sub(r"\s+", "", str(item.get("narration") or ""))
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        merged.append(item)
+    logger.info(f"分段匹配完成: {len(chunks)} 块 -> {len(merged)} 段脚本")
+    return {"status": "success", "narration_script": json.dumps({"items": merged}, ensure_ascii=False)}
+
+
 def generate_short_drama_narration_copy(
     subtitle_path,
     video_theme,
@@ -418,10 +520,11 @@ def generate_short_drama_narration_copy(
             text_provider,
             prompt_category=prompt_category,
         )
+        condensed_subtitle = _condense_subtitle_content(subtitle_content, prompt_category, temperature)
         narration_result = analyzer.generate_narration_copy(
             short_name=video_theme,
             plot_analysis=analysis_text,
-            subtitle_content=subtitle_content,
+            subtitle_content=condensed_subtitle,
             temperature=temperature,
             narration_language=narration_language,
             drama_genre=drama_genre,
@@ -485,6 +588,31 @@ def _auto_save_generated_script(script_items):
         return save_path
     except Exception as exc:
         logger.warning(f"自动保存生成的剪辑脚本失败: {exc}")
+        return ""
+
+
+def _build_scene_context(video_paths, tr=lambda key: key):
+    """可选的视觉镜头索引：镜头切点 + 关键帧摘要，帮助 LLM 挑选无台词高光画面。"""
+    if not config.app.get("scene_index_enabled", False):
+        return ""
+    try:
+        from app.services.scene_index import build_scene_index_text
+        paths = _normalize_paths(video_paths)
+        if not paths:
+            return ""
+        text = build_scene_index_text(
+            paths,
+            max_scenes=int(config.app.get("scene_index_max_scenes", 60) or 60),
+            use_vision=bool(config.app.get("scene_index_use_vision", True)),
+        )
+        if not text:
+            return ""
+        return (
+            "\n\n# 画面镜头索引（镜头时间 + 视觉摘要，可用于挑选无台词高光镜头/动作特写；"
+            "时间戳仍必须从字幕内容中提取）\n" + text
+        )
+    except Exception as exc:
+        logger.warning(f"构建画面镜头索引失败，将仅使用字幕: {exc}")
         return ""
 
 
@@ -614,6 +742,10 @@ def generate_script_short_sunmmary(
                 st.error(tr("Subtitle file is empty or unreadable"))
                 return
 
+            scene_suffix = _build_scene_context(selected_video_paths, tr)
+            condensed_core = _condense_subtitle_content(subtitle_content, prompt_category, temperature)
+            subtitle_content_for_llm = condensed_core + scene_suffix if scene_suffix else condensed_core
+
             narration_copy = str(narration_copy or "").strip()
             if not narration_copy:
                 st.error(tr("Please generate and review narration copy first"))
@@ -633,11 +765,11 @@ def generate_script_short_sunmmary(
                     "analysis": str(plot_analysis).strip(),
                 }
             else:
-                plot_analysis_input = subtitle_content
+                plot_analysis_input = subtitle_content_for_llm
                 if enable_web_search:
                     update_waiting(tr("Searching short drama with Tavily..."))
                     plot_analysis_input = _build_plot_analysis_input(
-                        subtitle_content,
+                        subtitle_content_for_llm,
                         short_name=video_theme,
                         enable_web_search=True,
                         tr=tr,
@@ -678,24 +810,41 @@ def generate_script_short_sunmmary(
                     logger.info("使用新的LLM服务架构将审核文案匹配到字幕画面")
                     update_waiting(tr("Matching narration copy to footage..."))
                     stream_text.info(tr("Waiting for model stream..."))
-                    narration_result = analyzer.match_narration_copy_to_script(
-                        short_name=video_theme,
-                        plot_analysis=analysis_result["analysis"],
-                        subtitle_content=subtitle_content,
-                        narration_copy=narration_copy,
-                        temperature=temperature,
-                        narration_language=narration_language,
-                        drama_genre=drama_genre,
-                        original_sound_ratio=original_sound_ratio,
-                        stream_callback=update_stream_window,
-                    )
+                    _chunk_max = int(config.app.get("llm_chunk_max_chars", 12000) or 12000)
+                    narration_result = None
+                    if config.app.get("llm_chunked_enabled", True) and len(subtitle_content) > _chunk_max:
+                        narration_result = _match_script_chunked(
+                            analyzer,
+                            subtitle_content,
+                            narration_copy,
+                            scene_suffix,
+                            _chunk_max,
+                            short_name=video_theme,
+                            plot_analysis=analysis_result["analysis"],
+                            temperature=temperature,
+                            narration_language=narration_language,
+                            drama_genre=drama_genre,
+                            original_sound_ratio=original_sound_ratio,
+                        )
+                    if not narration_result:
+                        narration_result = analyzer.match_narration_copy_to_script(
+                            short_name=video_theme,
+                            plot_analysis=analysis_result["analysis"],
+                            subtitle_content=subtitle_content_for_llm,
+                            narration_copy=narration_copy,
+                            temperature=temperature,
+                            narration_language=narration_language,
+                            drama_genre=drama_genre,
+                            original_sound_ratio=original_sound_ratio,
+                            stream_callback=update_stream_window,
+                        )
                 except Exception as e:
                     logger.warning(f"使用新LLM服务匹配画面失败，回退到旧实现: {str(e)}")
                     stream_text.info(tr("Streaming unavailable fallback waiting..."))
                     narration_result = match_narration_copy_to_script_legacy(
                         short_name=video_theme,
                         plot_analysis=analysis_result["analysis"],
-                        subtitle_content=subtitle_content,
+                        subtitle_content=subtitle_content_for_llm,
                         narration_copy=narration_copy,
                         api_key=text_api_key,
                         model=text_model,

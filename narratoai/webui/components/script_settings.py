@@ -1,8 +1,11 @@
 import os
+import re
 import glob
 import json
 import math
 import queue
+import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -1202,6 +1205,139 @@ def _script_table_to_json(edited_data):
     return json.dumps(script_data, indent=2, ensure_ascii=False)
 
 
+def _estimate_tts_duration(text: str) -> float:
+    text = str(text or "")
+    zh = len(re.findall(r"[\u4e00-\u9fff]", text))
+    en_words = len(re.findall(r"[A-Za-z0-9]+", text))
+    punct = len(re.findall(r"[，。！？；,.!?;]", text))
+    return round(max(1.0, zh * 0.22 + en_words * 0.32 + punct * 0.18), 2)
+
+
+def _preview_source_video(item: dict, video_paths):
+    vid = item.get("video_id") or item.get("video_index")
+    try:
+        idx = int(vid)
+        if 1 <= idx <= len(video_paths or []):
+            return video_paths[idx - 1]
+    except (TypeError, ValueError):
+        pass
+    name = item.get("video_name") or item.get("source_video")
+    if name:
+        for p in video_paths or []:
+            if os.path.basename(p) == os.path.basename(str(name)):
+                return p
+    return (video_paths or [""])[0]
+
+
+def _preview_tts_settings():
+    ui = getattr(config, "ui", {}) or {}
+    engine = str(ui.get("tts_engine") or "edge_tts")
+    if engine == "doubaotts":
+        return engine, str(ui.get("doubaotts_voice_type") or "multi_male_taocheng_v3_uranus_bigtts"), float(ui.get("doubaotts_rate") or 1.0)
+    if engine == "edge_tts":
+        return engine, str(ui.get("edge_voice_name") or "zh-CN-XiaoyiNeural-Female"), float(ui.get("edge_rate") or 1.0)
+    if engine == "qwen3":
+        return engine, str(ui.get("qwen3_voice_type") or "Cherry"), float(ui.get("qwen3_rate") or 1.0)
+    return engine, str(ui.get("azure_voice_name") or "zh-CN-XiaoyiNeural-Female"), float(ui.get("azure_rate") or 1.0)
+
+
+def _render_script_preview_panel(tr, script_data):
+    """脚本行配音时长预警 + 关键帧预览 + 单段 TTS 试听。"""
+    if not isinstance(script_data, list) or not script_data:
+        return
+    from app.services.script_order import parse_timestamp_range
+
+    rows = []
+    warnings = []
+    for item in script_data:
+        if not isinstance(item, dict):
+            continue
+        rng = parse_timestamp_range(item.get("timestamp"))
+        dur = round((rng[1] - rng[0]) / 1000.0, 2) if rng else 0.0
+        ost = item.get("OST")
+        try:
+            ost = int(ost)
+        except (TypeError, ValueError):
+            ost = 0
+        est = _estimate_tts_duration(item.get("narration")) if ost in (0, 2) else 0.0
+        status = "正常"
+        if ost in (0, 2) and dur > 0 and est > dur * 1.15:
+            status = "⚠️ 配音偏长"
+            warnings.append(f"#{item.get('_id')} 画面 {dur:.1f}s / 预估配音 {est:.1f}s")
+        rows.append({
+            "_id": item.get("_id"), "OST": ost, "timestamp": item.get("timestamp", ""),
+            "画面时长(s)": dur, "预估配音(s)": est, "状态": status,
+            "narration": str(item.get("narration") or "")[:28],
+        })
+
+    with st.expander("🔍 脚本预演 · 配音时长预警 / 关键帧 / 试听", expanded=bool(warnings)):
+        if warnings:
+            st.warning("以下片段预估配音时长明显超过脚本画面区间，生成时会触发画面减速/配音加速或裁剪，建议先调整：\n" + "\n".join(warnings[:20]))
+        if rows:
+            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True, height=min(280, 40 + 35 * len(rows)))
+
+        ids = [str(item.get("_id")) for item in script_data if isinstance(item, dict)]
+        if not ids:
+            return
+        sel = st.selectbox("选择片段预览（关键帧 + 配音试听）", options=ids, key="script_preview_select")
+        item = next((x for x in script_data if str(x.get("_id")) == str(sel)), None)
+        if not item:
+            return
+        rng = parse_timestamp_range(item.get("timestamp"))
+        start_sec = (rng[0] / 1000.0) if rng else 0.0
+        dur = ((rng[1] - rng[0]) / 1000.0) if rng else 0.0
+        video_paths = _selected_video_paths()
+        source = _preview_source_video(item, video_paths)
+        cols = st.columns([1, 2])
+        with cols[0]:
+            if source and os.path.isfile(source):
+                try:
+                    tmp_dir = tempfile.mkdtemp(prefix="narratoai_preview_")
+                    frame_path = os.path.join(tmp_dir, f"frame_{start_sec:.2f}.jpg")
+                    subprocess.run([
+                        "ffmpeg", "-y", "-v", "error", "-ss", f"{start_sec:.3f}", "-i", source,
+                        "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "3", frame_path,
+                    ], capture_output=True, timeout=30)
+                    if os.path.isfile(frame_path):
+                        st.image(frame_path, caption=f"原片 {start_sec:.2f}s 关键帧", use_container_width=True)
+                    else:
+                        st.info("该时间点未取到关键帧")
+                except Exception as exc:
+                    st.info(f"关键帧提取失败：{exc}")
+            else:
+                st.info("未找到对应原视频路径")
+        with cols[1]:
+            st.markdown(f"**片段 #{item.get('_id')}** ｜ OST={item.get('OST')} ｜ 区间 {dur:.2f}s ｜ 预估配音 {_estimate_tts_duration(item.get('narration')):.2f}s")
+            st.write(str(item.get("narration") or ""))
+            if st.button("🔊 试听本段配音", key=f"script_tts_preview_{sel}"):
+                try:
+                    from app.services import voice
+                    engine, voice_name, rate = _preview_tts_settings()
+                    tmp_dir = tempfile.mkdtemp(prefix="narratoai_tts_preview_")
+                    ext = ".wav" if engine in ("indextts", "indextts_macos", "indextts2", "omnivoice", "voxcpm", "voxcpm2") else ".mp3"
+                    audio_file = os.path.join(tmp_dir, f"preview_{sel}{ext}")
+                    with st.spinner("正在合成试听配音…"):
+                        sm = voice.tts(
+                            text=str(item.get("narration") or ""),
+                            voice_name=voice_name,
+                            voice_rate=rate,
+                            voice_pitch=1.0,
+                            voice_file=audio_file,
+                            tts_engine=engine,
+                        )
+                    if sm is None or not os.path.isfile(audio_file):
+                        st.error("试听合成失败，请检查 TTS 配置")
+                    else:
+                        actual = voice.get_audio_duration_from_file(audio_file)
+                        st.audio(audio_file)
+                        if dur > 0 and actual > dur * 1.15:
+                            st.warning(f"实际配音 {actual:.2f}s > 画面 {dur:.2f}s，生成时会自动加速配音或轻微减速画面")
+                        else:
+                            st.success(f"实际配音 {actual:.2f}s（画面 {dur:.2f}s）")
+                except Exception as exc:
+                    st.error(f"试听失败：{exc}")
+
+
 def render_video_script_editor(tr):
     """使用弹窗和表格编辑视频脚本 JSON。"""
     @st.dialog(tr("Video Script"), width="large")
@@ -1267,6 +1403,8 @@ def render_video_script_editor(tr):
             disabled=not script_data,
         ):
             save_script_with_validation(tr, json.dumps(script_data, ensure_ascii=False, indent=2))
+
+    _render_script_preview_panel(tr, script_data)
 
 
 ASR_PROGRESS_STAGE_KEYS = {

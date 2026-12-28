@@ -962,6 +962,7 @@ def _build_mask_filter(
     mask_input_index: int,
     region: Dict[str, Any],
     output_label: str,
+    enable_intervals=None,
 ) -> list[str]:
     blur_sigma = (
         max(4, round(region["blur_radius"] * (0.9 + region["opacity"] * 0.35)))
@@ -989,6 +990,14 @@ def _build_mask_filter(
         "format=rgba[maskblur]"
     )
 
+    overlay_extra = ""
+    if enable_intervals:
+        terms = [
+            f"between(t,{_format_ffmpeg_float(float(s))},{_format_ffmpeg_float(float(e))})"
+            for s, e in enable_intervals if float(e) > float(s)
+        ]
+        if terms:
+            overlay_extra = f":enable='{'+'.join(terms)}'"
     return [
         f"{input_label}split[maskbase][masksrc]",
         blur_chain,
@@ -999,7 +1008,7 @@ def _build_mask_filter(
         "[maskblur][maskalpha]alphamerge[masked]",
         (
             f"[maskbase][masked]overlay={region['padded_x']}:{region['padded_y']}:"
-            f"format=auto{output_label}"
+            f"format=auto{overlay_extra}{output_label}"
         ),
     ]
 
@@ -1182,6 +1191,7 @@ def _build_ffmpeg_merge_command(
                 mask_input_index=mask_input_index,
                 region=region,
                 output_label="[v_masked]",
+                enable_intervals=options.get("subtitle_mask_intervals") or None,
             )
         )
         current_video_label = "[v_masked]"

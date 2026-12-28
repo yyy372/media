@@ -190,7 +190,33 @@ def _create_programmatic_subtitle_file(
     )
 
 
-def _build_subtitle_mask_options(params: VideoClipParams, enabled=None) -> dict:
+def _build_mask_intervals(list_script, params):
+    """计算原片字幕实际出现的时间区间（用于字幕遮罩动态生效，避免无字幕镜头出现模糊块）。"""
+    try:
+        from app.services import script_subtitle as _ss
+        orig_paths = _get_original_subtitle_paths(params)
+        if not orig_paths or not list_script:
+            return []
+        entries = _ss._build_original_subtitle_entries(
+            list_script,
+            original_subtitle_paths=orig_paths,
+            video_origin_paths=_get_video_origin_paths(params),
+            include_ost=_ss.DEFAULT_ORIGINAL_SUBTITLE_OST_TYPES,
+        )
+        intervals = []
+        for item in entries:
+            try:
+                s, e = float(item[0]), float(item[1])
+                if e > s:
+                    intervals.append((round(s, 3), round(e, 3)))
+            except Exception:
+                continue
+        return intervals
+    except Exception:
+        return []
+
+
+def _build_subtitle_mask_options(params: VideoClipParams, enabled=None, intervals=None) -> dict:
     mask_configured = bool(
         getattr(params, "subtitle_enabled", True)
         and getattr(params, "subtitle_mask_enabled", False)
@@ -198,6 +224,7 @@ def _build_subtitle_mask_options(params: VideoClipParams, enabled=None) -> dict:
     mask_enabled = mask_configured if enabled is None else mask_configured and enabled
     return {
         'subtitle_mask_enabled': mask_enabled,
+        'subtitle_mask_intervals': intervals or [],
         'subtitle_mask_landscape_x_percent': getattr(params, "subtitle_mask_landscape_x_percent", 10.0),
         'subtitle_mask_landscape_y_percent': getattr(params, "subtitle_mask_landscape_y_percent", 78.0),
         'subtitle_mask_landscape_width_percent': getattr(params, "subtitle_mask_landscape_width_percent", 80.0),
@@ -463,7 +490,9 @@ def start_subclip(task_id: str, params: VideoClipParams, subclip_path_videos: di
         video_origin_path=params.video_origin_path,
         video_origin_paths=getattr(params, "video_origin_paths", []),
         script_list=list_script,
-        tts_results=tts_results
+        tts_results=tts_results,
+        video_aspect=getattr(params, "video_aspect", None),
+        target_fps=30.0,
     )
 
     # 更新 list_script 中的时间戳和路径信息
@@ -567,6 +596,7 @@ def start_subclip(task_id: str, params: VideoClipParams, subclip_path_videos: di
         video_paths=video_clips,
         video_ost_list=video_ost,
         video_aspect=params.video_aspect,
+        vertical_template=getattr(params, "vertical_template", "pad"),
         threads=params.n_threads
     )
     sm.state.update_task(task_id, state=const.TASK_STATE_PROCESSING, progress=80)
@@ -624,7 +654,11 @@ def start_subclip(task_id: str, params: VideoClipParams, subclip_path_videos: di
         'subtitle_position': params.subtitle_position,
         'custom_position': params.custom_position,
         'threads': params.n_threads,
-        **_build_subtitle_mask_options(params, enabled=not auto_transcription_enabled),
+        **_build_subtitle_mask_options(
+            params,
+            enabled=not auto_transcription_enabled,
+            intervals=_build_mask_intervals(new_script_list, params),
+        ),
     }
     generate_video.merge_materials(
         video_path=combined_video_path,
@@ -765,7 +799,9 @@ def start_subclip_unified(task_id: str, params: VideoClipParams):
         video_origin_path=params.video_origin_path,
         video_origin_paths=getattr(params, "video_origin_paths", []),
         script_list=list_script,
-        tts_results=tts_results
+        tts_results=tts_results,
+        video_aspect=getattr(params, "video_aspect", None),
+        target_fps=30.0,
     )
 
     # 更新 list_script 中的时间戳和路径信息
@@ -883,6 +919,7 @@ def start_subclip_unified(task_id: str, params: VideoClipParams):
         video_paths=video_clips,
         video_ost_list=video_ost,
         video_aspect=params.video_aspect,
+        vertical_template=getattr(params, "vertical_template", "pad"),
         threads=params.n_threads
     )
     _update_video_generation_task(
@@ -952,7 +989,11 @@ def start_subclip_unified(task_id: str, params: VideoClipParams):
         'subtitle_position': params.subtitle_position,
         'custom_position': params.custom_position,
         'threads': params.n_threads,
-        **_build_subtitle_mask_options(params, enabled=not auto_transcription_enabled),
+        **_build_subtitle_mask_options(
+            params,
+            enabled=not auto_transcription_enabled,
+            intervals=_build_mask_intervals(new_script_list, params),
+        ),
     }
     final_merge_progress_start = 85
     final_merge_progress_end = 89 if auto_transcription_enabled else 99

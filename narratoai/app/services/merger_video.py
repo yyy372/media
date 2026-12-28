@@ -316,7 +316,8 @@ def process_single_video(
         target_width: int,
         target_height: int,
         keep_audio: bool = True,
-        hwaccel: Optional[str] = None
+        hwaccel: Optional[str] = None,
+        vertical_template: str = "pad",
 ) -> str:
     """
     处理单个视频：调整分辨率、帧率等
@@ -337,6 +338,37 @@ def process_single_video(
     """
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"找不到视频文件: {input_path}")
+
+    # 快路径：如果片段已经是目标分辨率/30fps/H.264（裁剪阶段已统一规格），直接复制避免重复编码
+    use_blur = str(vertical_template or "pad").lower() == "blur" and target_height > target_width
+    if not use_blur:
+        try:
+            probe = subprocess.run(
+                ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                 '-show_entries', 'stream=codec_name,width,height,r_frame_rate',
+                 '-of', 'json', input_path],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30,
+            )
+            info = json.loads(probe.stdout or "{}")
+            st = (info.get("streams") or [{}])[0]
+            rate = str(st.get("r_frame_rate") or "0/1")
+            try:
+                num, den = rate.split("/")
+                fps_val = float(num) / float(den) if float(den) else 0.0
+            except Exception:
+                fps_val = 0.0
+            has_a = check_video_has_audio(input_path)
+            if (st.get("codec_name") == "h264"
+                    and int(st.get("width") or 0) == int(target_width)
+                    and int(st.get("height") or 0) == int(target_height)
+                    and abs(fps_val - 30.0) < 0.05
+                    and ((not keep_audio) or has_a)):
+                os.makedirs(os.path.dirname(output_path), exist_ok=True)
+                shutil.copy2(input_path, output_path)
+                logger.info(f"⚡ 片段规格已匹配，直接复制跳过重编码: {os.path.basename(input_path)}")
+                return output_path
+        except Exception as e:
+            logger.debug(f"片段规格探测失败，走常规编码: {e}")
 
     # 构建基本命令
     command = ['ffmpeg', '-y']
@@ -371,31 +403,35 @@ def process_single_video(
     # 输入文件（不添加硬件解码参数）
     command.extend(['-i', input_path])
 
-    # 处理音频
+    # 处理音频（显式映射，配合滤镜链/静音轨）
     has_audio_stream = check_video_has_audio(input_path)
-    if not keep_audio:
-        # 即使 OST=0 也要补一条等长静音轨，避免拼接时后续原声被提前吸走
+    if keep_audio and has_audio_stream:
+        command.extend(['-map', '0:a:0', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2'])
+    else:
+        if keep_audio:
+            logger.warning(f"视频 {input_path} 没有音频流，补静音轨以保持时间轴")
         command.extend([
             '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
-            '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '128k', '-shortest',
+            '-map', '1:a:0', '-c:a', 'aac', '-b:a', '128k', '-shortest',
         ])
-    else:
-        # 检查输入视频是否有音频流
-        if has_audio_stream:
-            command.extend(['-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2'])  # 音频编码为AAC
-        else:
-            logger.warning(f"视频 {input_path} 没有音频流，补静音轨以保持时间轴")
-            command.extend([
-                '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
-                '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '128k', '-shortest',
-            ])
 
-    # 视频处理参数：缩放并添加填充以保持比例
+    # 视频处理参数：竖屏虚化模板 或 缩放+上下留黑
     scale_filter = f"scale={target_width}:{target_height}:force_original_aspect_ratio=decrease"
     pad_filter = f"pad={target_width}:{target_height}:(ow-iw)/2:(oh-ih)/2"
-    command.extend([
-        '-vf', f"{scale_filter},{pad_filter}",
-        '-r', '30',  # 设置帧率为30fps
+    if use_blur:
+        blur_fc = (
+            f"[0:v]split=2[bgs][fgs];"
+            f"[bgs]scale={target_width}:{target_height}:force_original_aspect_ratio=increase,"
+            f"crop={target_width}:{target_height},boxblur=20:2,eq=brightness=-0.12[bgb];"
+            f"[fgs]scale={target_width}:-2[fgs2];"
+            f"[bgb][fgs2]overlay=(W-w)/2:(H-h)/2,setsar=1[vout]"
+        )
+        command.extend(['-filter_complex', blur_fc, '-map', '[vout]', '-r', '30'])
+    else:
+        command.extend([
+            '-map', '0:v:0',
+            '-vf', f"{scale_filter},{pad_filter}",
+            '-r', '30',  # 设置帧率为30fps
     ])
 
     # 关键修复：选择编码器时优先使用纯NVENC（无硬件解码）
@@ -522,6 +558,7 @@ def combine_clip_videos(
         video_aspect: VideoAspect = VideoAspect.portrait,
         threads: int = 4,
         force_software_encoding: bool = False,  # 新参数，强制使用软件编码
+        vertical_template: str = "pad",
 ) -> str:
     """
     合并子视频
@@ -614,7 +651,8 @@ def combine_clip_videos(
                     target_width=video_width,
                     target_height=video_height,
                     keep_audio=segment['keep_audio'],
-                    hwaccel=hwaccel
+                    hwaccel=hwaccel,
+                    vertical_template=vertical_template,
                 )
                 processed_videos.append({
                     "index": segment["index"],
@@ -634,7 +672,8 @@ def combine_clip_videos(
                             target_width=video_width,
                             target_height=video_height,
                             keep_audio=segment['keep_audio'],
-                            hwaccel=None  # 使用软件编码
+                            hwaccel=None,  # 使用软件编码
+                            vertical_template=vertical_template,
                         )
                         processed_videos.append({
                             "index": segment["index"],

@@ -40,7 +40,8 @@ def _format_ffmpeg_time(seconds: float) -> str:
 
 
 def _clip_cache_key(source_path: str, start: float, duration: float, ost: int,
-                    video_speed: float, audio_volume, encoder_config: Dict) -> str:
+                    video_speed: float, audio_volume, encoder_config: Dict,
+                    target_size=None, target_fps: float = 30.0) -> str:
     try:
         st = os.stat(source_path)
         file_sig = f"{st.st_size}|{int(st.st_mtime)}"
@@ -50,6 +51,7 @@ def _clip_cache_key(source_path: str, start: float, duration: float, ost: int,
         os.path.abspath(source_path), file_sig, f"{start:.3f}", f"{duration:.3f}",
         str(ost), f"{float(video_speed or 1.0):.4f}", str(audio_volume),
         str(encoder_config.get("video_codec")), str(encoder_config.get("audio_codec")),
+        str(target_size), f"{float(target_fps or 30.0):.2f}",
     ])
     return hashlib.md5(raw.encode("utf-8")).hexdigest()
 
@@ -840,6 +842,8 @@ def _build_ffmpeg_command_with_audio_control(
     remove_audio: bool = False,
     video_speed: float = 1.0,
     audio_volume: Optional[float] = None,
+    target_size: Optional[tuple] = None,
+    target_fps: float = 30.0,
 ) -> List[str]:
     """
     构建支持音频控制的FFmpeg命令
@@ -868,10 +872,19 @@ def _build_ffmpeg_command_with_audio_control(
     # 快速定位输入文件，避免长视频从头解码到目标片段
     _append_fast_seek_input(cmd, input_path, start_time, end_time)
 
-    # 画面轻微减速（用于让画面覆盖更长的 TTS 配音，避免越界穿帮）
+    # 统一规格：按目标分辨率/帧率 + 画面轻微减速（让画面覆盖更长的 TTS 配音，避免越界穿帮）
+    vf_parts = []
     if abs(float(video_speed or 1.0) - 1.0) > 0.005:
         safe_speed = max(0.5, min(2.0, float(video_speed)))
-        cmd.extend(["-vf", f"setpts=PTS/{safe_speed:.6f},fps=30"])
+        vf_parts.append(f"setpts=PTS/{safe_speed:.6f}")
+    if target_size:
+        tw, th = int(target_size[0]), int(target_size[1])
+        vf_parts.append(f"scale={tw}:{th}:force_original_aspect_ratio=decrease")
+        vf_parts.append(f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2")
+        vf_parts.append("setsar=1")
+    if vf_parts:
+        vf_parts.append(f"fps={float(target_fps or 30.0):.3f}")
+        cmd.extend(["-vf", ",".join(vf_parts), "-r", f"{float(target_fps or 30.0):.3f}"])
 
     # 视频编码器设置
     cmd.extend(["-c:v", encoder_config["video_codec"]])
@@ -927,7 +940,9 @@ def clip_video_unified(
         tts_results: List[Dict],
         output_dir: Optional[str] = None,
         task_id: Optional[str] = None,
-        video_origin_paths: Optional[List[str]] = None
+        video_origin_paths: Optional[List[str]] = None,
+        video_aspect=None,
+        target_fps: float = 30.0,
 ) -> Dict[str, str]:
     """
     基于OST类型的统一视频裁剪策略 - 消除双重裁剪问题
@@ -965,6 +980,16 @@ def clip_video_unified(
 
     # 确保输出目录存在
     Path(output_dir).mkdir(parents=True, exist_ok=True)
+
+    # 解析目标分辨率，裁剪阶段一次性统一分辨率/帧率，后续拼接可跳过重编码
+    target_size = None
+    if video_aspect:
+        try:
+            from app.models.schema import VideoAspect
+            aspect = VideoAspect(getattr(video_aspect, "value", video_aspect))
+            target_size = aspect.to_resolution()
+        except Exception as e:
+            logger.warning(f"无法解析目标画幅 {video_aspect}: {e}")
 
     # 创建TTS结果的快速查找映射
     tts_map = {item['_id']: item for item in tts_results}
@@ -1084,6 +1109,7 @@ def clip_video_unified(
             cache_key = _clip_cache_key(
                 source_video_path, start_s, clip_dur, ost,
                 plan["video_speed"], audio_volume, encoder_config,
+                target_size=target_size, target_fps=target_fps,
             )
             cache_file = os.path.join(CLIP_CACHE_DIR, cache_key + ".mp4")
             if os.path.isfile(cache_file) and os.path.getsize(cache_file) > 0:
@@ -1096,6 +1122,8 @@ def clip_video_unified(
                     remove_audio=(ost == 0),
                     video_speed=plan["video_speed"],
                     audio_volume=audio_volume,
+                    target_size=target_size,
+                    target_fps=target_fps,
                 )
                 success = execute_ffmpeg_with_fallback(
                     cmd, timestamp, source_video_path, output_path,

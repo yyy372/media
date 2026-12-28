@@ -68,6 +68,13 @@
     tavily_search_depth = "basic"  # basic / advanced / fast / ultra-fast
     tavily_max_results = 5
 
+# ===== 视觉镜头索引（可选，帮助脚本匹配无台词高光镜头） =====
+scene_index_enabled = false
+scene_index_max_scenes = 60
+scene_index_use_vision = true
+llm_chunked_enabled = true
+llm_chunk_max_chars = 12000
+
     # ===== 可选：Sonilo AI 配乐（BGM）/ AI 音效（SFX）=====
     # 配乐：在 WebUI 背景音乐来源中选择 "AI 生成配乐（Sonilo）" 即可启用（默认关闭，不影响现有 BGM 逻辑）。
     # 启用后会将合成完成的视频（未加 BGM）上传到 Sonilo API，根据画面内容与剪辑节奏生成配乐；
