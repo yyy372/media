@@ -1143,6 +1143,7 @@ def _prepare_segmented_context(
             return None
     try:
         st.session_state["segmented_plot_analysis"] = analysis_text
+        st.session_state["segmented_plot_source"] = list(subtitle_paths)
     except Exception:
         pass
 

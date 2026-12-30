@@ -2199,28 +2199,40 @@ def render_script_buttons(tr, params):
             and st.session_state.get(plot_source_key) == subtitle_path
         ):
             plot_analysis = st.session_state.get(plot_analysis_key, '')
+        if not plot_analysis and st.session_state.get("segmented_plot_source") == subtitle_paths:
+            plot_analysis = str(st.session_state.get("segmented_plot_analysis") or "")
 
         if narration_copy_clicked:
             _seg_enabled_key = _summary_state_key(summary_config, "segmented_enabled")
             _seg_parts_key = _summary_state_key(summary_config, "segmented_parts")
             if st.session_state.get(_seg_enabled_key, False):
-                generate_segmented_narration_copies(
-                    params,
-                    subtitle_paths,
-                    video_theme,
-                    temperature,
-                    tr,
-                    plot_analysis=plot_analysis,
-                    subtitle_content=st.session_state.get('subtitle_content', ''),
-                    video_paths=_selected_video_paths(),
-                    narration_language=narration_language,
-                    drama_genre=drama_genre,
-                    original_sound_ratio=original_sound_ratio,
-                    prompt_category=summary_config["prompt_category"],
-                    part_count=int(st.session_state.get(_seg_parts_key, 0) or 0),
-                    target_duration_minutes=float(st.session_state.get(target_duration_key, 0.0) or 0.0),
-                    narration_word_count=int(st.session_state.get(narration_word_count_key, 0) or 0),
-                )
+                _lock_key = "segmented_copy_lock_ts"
+                _now = time.time()
+                if _now - float(st.session_state.get(_lock_key, 0) or 0) < 300:
+                    st.warning("正在按剧情分段生成解说文案，请稍候…（不要重复点击）")
+                else:
+                    st.session_state[_lock_key] = _now
+                    try:
+                        with st.spinner("正在按剧情分段生成解说文案（首次需要分析整集剧情，约 1~2 分钟）…"):
+                            generate_segmented_narration_copies(
+                                params,
+                                subtitle_paths,
+                                video_theme,
+                                temperature,
+                                tr,
+                                plot_analysis=plot_analysis,
+                                subtitle_content=st.session_state.get('subtitle_content', ''),
+                                video_paths=_selected_video_paths(),
+                                narration_language=narration_language,
+                                drama_genre=drama_genre,
+                                original_sound_ratio=original_sound_ratio,
+                                prompt_category=summary_config["prompt_category"],
+                                part_count=int(st.session_state.get(_seg_parts_key, 0) or 0),
+                                target_duration_minutes=float(st.session_state.get(target_duration_key, 0.0) or 0.0),
+                                narration_word_count=int(st.session_state.get(narration_word_count_key, 0) or 0),
+                            )
+                    finally:
+                        st.session_state[_lock_key] = 0
             else:
                 with st.spinner(tr("Generating narration copy...")):
                     copy_result = generate_short_drama_narration_copy(
@@ -2252,23 +2264,33 @@ def render_script_buttons(tr, params):
             _seg_enabled_key = _summary_state_key(summary_config, "segmented_enabled")
             _seg_parts_key = _summary_state_key(summary_config, "segmented_parts")
             if st.session_state.get(_seg_enabled_key, False):
-                generate_segmented_scripts(
-                    params,
-                    subtitle_paths,
-                    video_theme,
-                    temperature,
-                    tr,
-                    plot_analysis=plot_analysis,
-                    subtitle_content=st.session_state.get('subtitle_content', ''),
-                    video_paths=_selected_video_paths(),
-                    narration_language=narration_language,
-                    drama_genre=drama_genre,
-                    original_sound_ratio=original_sound_ratio,
-                    prompt_category=summary_config["prompt_category"],
-                    part_count=int(st.session_state.get(_seg_parts_key, 0) or 0),
-                    target_duration_minutes=float(st.session_state.get(target_duration_key, 0.0) or 0.0),
-                    narration_word_count=int(st.session_state.get(narration_word_count_key, 0) or 0),
-                )
+                _lock_key = "segmented_script_lock_ts"
+                _now = time.time()
+                if _now - float(st.session_state.get(_lock_key, 0) or 0) < 300:
+                    st.warning("正在按剧情分段生成剪辑脚本，请稍候…（不要重复点击）")
+                else:
+                    st.session_state[_lock_key] = _now
+                    try:
+                        with st.spinner("正在按剧情分段生成剪辑脚本（每段匹配字幕时间戳，约 1~2 分钟）…"):
+                            generate_segmented_scripts(
+                                params,
+                                subtitle_paths,
+                                video_theme,
+                                temperature,
+                                tr,
+                                plot_analysis=plot_analysis,
+                                subtitle_content=st.session_state.get('subtitle_content', ''),
+                                video_paths=_selected_video_paths(),
+                                narration_language=narration_language,
+                                drama_genre=drama_genre,
+                                original_sound_ratio=original_sound_ratio,
+                                prompt_category=summary_config["prompt_category"],
+                                part_count=int(st.session_state.get(_seg_parts_key, 0) or 0),
+                                target_duration_minutes=float(st.session_state.get(target_duration_key, 0.0) or 0.0),
+                                narration_word_count=int(st.session_state.get(narration_word_count_key, 0) or 0),
+                            )
+                    finally:
+                        st.session_state[_lock_key] = 0
             else:
                 generate_script_short_sunmmary(
                     params,
