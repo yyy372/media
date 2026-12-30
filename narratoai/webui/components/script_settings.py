@@ -2088,6 +2088,7 @@ def render_script_buttons(tr, params):
                 max_value=8,
                 step=1,
                 key=segmented_parts_key,
+                help="0=由 AI 根据字幕分析剧情架构自行决定分几段、在哪里切，不按时间机械均分；填数字则固定段数但切点仍按剧情节点",
             )
         with seg_cols[2]:
             _op_ranges = st.session_state.get("op_exclude_ranges") or []
@@ -2106,6 +2107,7 @@ def render_script_buttons(tr, params):
         if st.session_state.get(segmented_enabled_key, False):
             st.caption(
                 f"分段模式分两步：先点「生成解说文案」按剧情分段生成每段文案（可修改），再点「生成剪辑脚本」逐段匹配画面。"
+                f"分段数填 0 时由 AI 根据字幕剧情架构自行决定分几段和切点（不按时间机械均分）；"
                 f"上方「目标成片时长」{target_duration_minutes:g} 分钟（软目标，可上下浮动）、"
                 f"「原片占比」{original_sound_ratio}%（可适当浮动）、「文案字数」"
                 f"{int(st.session_state.get(narration_word_count_key, 0) or 0)} 字，均按每一段生效。"

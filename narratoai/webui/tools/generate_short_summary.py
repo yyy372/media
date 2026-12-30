@@ -1153,14 +1153,13 @@ def _prepare_segmented_context(
         video_duration = 0.0
     ratio_pct = max(0, min(90, int(original_sound_ratio or 0)))
     target_minutes = float(target_duration_minutes or 0.0)
-    effective_part_count = int(part_count or 0)
-    if effective_part_count <= 0 and target_minutes > 0 and video_duration > 0:
-        effective_part_count = max(2, min(8, int(round((video_duration / 60.0) / target_minutes))))
+    # 分段数=0 时不再按“整集时长 ÷ 目标时长”机械推算，而是让 LLM 根据字幕分析剧情架构自行决定段数与切点
     parts = story_segmenter.split_story_arcs(
         cleaned_subtitle,
         llm_json_fn=analyzer.split_story_arcs,
-        part_count=effective_part_count,
+        part_count=int(part_count or 0),
         video_duration=video_duration,
+        target_duration_minutes=target_minutes,
     )
     if not parts:
         st.error("剧情分段失败：未能从字幕中切分出有效段落")

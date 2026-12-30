@@ -9,17 +9,40 @@ from loguru import logger
 from app.services.op_detector import parse_srt_blocks, parse_clock, fmt_clock
 
 
-SPLIT_PROMPT = """你是影视解说策划。下面是一集电视剧/短剧带时间戳的字幕。请根据剧情架构（起承转合、事件单元、场景转换）把整集拆成 {part_hint} 个相对独立、各自有完整小高潮的故事段落，用于分段解说成片。
+SPLIT_PROMPT = """你是影视解说策划。下面是一集电视剧/短剧带时间戳的字幕。请根据剧情架构（起承转合、事件单元、场景转换）把整集拆成若干个相对独立、各自有完整小高潮的故事段落，用于分段解说成片。
+
+分段数量要求：
+{part_hint}
 
 要求：
 1. 每段覆盖连续的剧情时间，首尾相接，不重叠、不留大段空白；按时间顺序排列。
-2. 切分点放在场景转换/事件结束/新矛盾开始处，不要切在一段连续对话中间。
+2. 切分点放在场景转换/事件结束/新矛盾开始处，不要切在一段连续对话中间；每段要有相对完整的事件起落，不要让观众觉得剧情被突兀截断。
 3. 每段给出 part(序号从1开始)、title(短标题)、start、end、summary(40-80字，概括该段核心事件与悬念)。
 4. 跳过片头曲/片尾曲/前情提要/下集预告/广告等非正片区间（如果字幕里有歌词或相关字幕）。
-5. 只返回严格 JSON：{{"parts":[{{"part":1,"title":"...","start":"HH:MM:SS,mmm","end":"HH:MM:SS,mmm","summary":"..."}}]}}。
+5. 只返回严格 JSON：{"parts":[{"part":1,"title":"...","start":"HH:MM:SS,mmm","end":"HH:MM:SS,mmm","summary":"..."}]}。
 
 字幕：
 {subtitle}"""
+
+
+def build_split_prompt(subtitle_content: str, part_count: int = 0, target_duration_minutes: float = 0.0) -> str:
+    """构造按剧情架构分段的提示词。part_count=0 时由 LLM 按剧情自行判断段数，不机械按时间均分。"""
+    if part_count and int(part_count) > 0:
+        part_hint = f"固定拆成 {int(part_count)} 段（切分点仍按剧情架构确定，不要按时间均分）。"
+    else:
+        part_hint = (
+            "由你根据剧情架构自行判断分成几段：先理解整集讲了哪几个完整事件/起承转合，"
+            "再在自然的故事节点切分；不要机械按时间均分，也不要为了凑时长硬切。"
+        )
+        if target_duration_minutes and float(target_duration_minutes) > 0:
+            part_hint += (
+                f"每段成片目标时长约 {float(target_duration_minutes):g} 分钟只作为软参考，"
+                "段数和切分位置以剧情完整、自然为准。"
+            )
+    return (
+        SPLIT_PROMPT.replace("{part_hint}", part_hint)
+        .replace("{subtitle}", _slice_text_for_llm(subtitle_content))
+    )
 
 
 def _parse_json_loose(raw) -> Optional[Dict]:
@@ -50,15 +73,50 @@ def _slice_text_for_llm(subtitle_content: str, max_chars: int = 24000) -> str:
     return text[:max_chars] + "\n\n...（后续字幕已省略）..."
 
 
-def _heuristic_split(blocks: List[Dict], part_count: int, video_duration: float = 0.0) -> List[Dict]:
-    """启发式切分：按时间均分，切点尽量落在字幕空档（场景/对白间隙）处。"""
+def _heuristic_split(
+    blocks: List[Dict],
+    part_count: int,
+    video_duration: float = 0.0,
+    target_duration_minutes: float = 0.0,
+) -> List[Dict]:
+    """启发式切分：优先在字幕空档（场景/对白间隙）处切分，而不是机械均分。"""
     if not blocks:
         return []
     start_t = blocks[0]["start"]
     end_t = blocks[-1]["end"]
     total = max(1.0, end_t - start_t)
     if part_count <= 0:
-        part_count = max(2, min(6, int(round(total / 600.0)) or 2))
+        # 自动模式：按较大的字幕空档（更像场景转换）挑切点，段数由自然切点决定
+        gaps = []
+        for i in range(len(blocks) - 1):
+            gs, ge = blocks[i]["end"], blocks[i + 1]["start"]
+            gaps.append((ge - gs, gs, ge))
+        if not gaps:
+            return [{"part": 1, "title": "完整剧情", "start": start_t, "end": end_t, "summary": "整集完整剧情"}]
+        min_part = max(120.0, min(600.0, float(target_duration_minutes or 0) * 60 * 0.6 or 180.0))
+        cuts = [start_t, end_t]
+        for glen, gs, ge in sorted(gaps, reverse=True):
+            if len(cuts) >= 9:
+                break
+            if glen < 0.8:
+                continue
+            if any(abs(ge - c) < min_part for c in cuts):
+                continue
+            cuts.append(ge)
+        cuts = sorted(cuts)
+        if len(cuts) <= 2:
+            return [{"part": 1, "title": "完整剧情", "start": start_t, "end": end_t, "summary": "整集完整剧情"}]
+        return [
+            {
+                "part": idx + 1,
+                "title": f"第{idx + 1}段",
+                "start": cuts[idx],
+                "end": cuts[idx + 1],
+                "summary": "",
+            }
+            for idx in range(len(cuts) - 1)
+        ]
+
     part_count = max(1, min(8, part_count))
     if part_count == 1:
         return [{
@@ -66,7 +124,7 @@ def _heuristic_split(blocks: List[Dict], part_count: int, video_duration: float 
             "start": start_t, "end": end_t,
             "summary": "整集完整剧情",
         }]
-    # 预计算所有字幕间隙
+    # 指定段数：仍把切点吸附到字幕空档，避免切在对话中间
     gaps = []
     for i in range(len(blocks) - 1):
         gs, ge = blocks[i]["end"], blocks[i + 1]["start"]
@@ -139,17 +197,18 @@ def split_story_arcs(
     llm_json_fn: Optional[Callable[[str], object]] = None,
     part_count: int = 0,
     video_duration: float = 0.0,
+    target_duration_minutes: float = 0.0,
 ) -> List[Dict]:
-    """按剧情架构切分整集字幕，返回 [{part,title,start,end,summary}]（秒）。"""
+    """按剧情架构切分整集字幕，返回 [{part,title,start,end,summary}]（秒）。
+
+    part_count=0 时由 LLM 根据剧情架构自行判断分成几段；target_duration_minutes 只作软参考。
+    """
     blocks = parse_srt_blocks(subtitle_content or "")
     if not blocks:
         return []
     if llm_json_fn:
         try:
-            part_hint = f"{int(part_count)}" if part_count and part_count > 0 else "3-5"
-            prompt = SPLIT_PROMPT.replace("{part_hint}", part_hint).replace(
-                "{subtitle}", _slice_text_for_llm(subtitle_content)
-            )
+            prompt = build_split_prompt(subtitle_content, part_count, target_duration_minutes)
             raw = llm_json_fn(prompt)
             data = _parse_json_loose(raw)
             parts = _normalize_parts((data or {}).get("parts") if isinstance(data, dict) else None, blocks, video_duration)
@@ -162,7 +221,7 @@ def split_story_arcs(
                 return parts
         except Exception as exc:
             logger.warning(f"LLM 剧情分段失败，回退启发式切分: {exc}")
-    return _heuristic_split(blocks, part_count, video_duration)
+    return _heuristic_split(blocks, part_count, video_duration, target_duration_minutes)
 
 
 def slice_subtitle_content(subtitle_content: str, start: float, end: float) -> str:
