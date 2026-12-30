@@ -229,11 +229,13 @@ def prepare_asr_audio(local_file: str, progress_callback=None):
             if target >= duration - 1.0:
                 cut = duration
             else:
+                # 切点只能往前找静音（不越过 target），确保单片时长不超过 ASR_CHUNK_SECONDS，
+                # 避免部分 ASR 服务对超过 30 分钟的音频直接返回 HTTP 500
                 cut = _pick_silence_cut(
                     silences,
                     target,
                     max(start + min(60.0, ASR_CHUNK_SECONDS * 0.5), target - 60.0),
-                    min(duration - 0.5, target + 30.0),
+                    min(duration - 0.5, target),
                 )
             chunk_dur = max(1.0, cut - start)
             chunk_path = os.path.join(work_dir, f"audio_{index}.mp3")
@@ -404,6 +406,11 @@ def _openai_compatible_json(response, action: str) -> dict[str, Any]:
                     detail = str(data.get("detail") or data.get("message") or "")
         except Exception:
             detail = ""
+        if not detail:
+            try:
+                detail = str(getattr(response, "text", "") or "")[:300]
+            except Exception:
+                detail = ""
         suffix = f": {detail}" if detail else f" (HTTP {status_code})"
         raise FunAsrError(f"{action}失败{suffix}，请检查 API 地址、API Key、模型或服务状态")
 
@@ -446,16 +453,23 @@ def request_openai_compatible_asr(
     for index, payload in enumerate(attempts):
         if language:
             payload["language"] = language
-        with open(local_file, "rb") as file_obj:
-            files = {"file": (_safe_upload_name(local_file), file_obj)}
-            response = _session_post(
-                session,
-                url,
-                data=payload,
-                files=files,
-                headers=headers,
-                timeout=timeout,
-            )
+        response = None
+        for attempt in range(3):
+            with open(local_file, "rb") as file_obj:
+                files = {"file": (_safe_upload_name(local_file), file_obj)}
+                response = _session_post(
+                    session,
+                    url,
+                    data=payload,
+                    files=files,
+                    headers=headers,
+                    timeout=timeout,
+                )
+            status_code = getattr(response, "status_code", 200) or 200
+            if status_code >= 500 and attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            break
         last_response = response
         status_code = getattr(response, "status_code", 200) or 200
         if index == 0 and status_code in (400, 422):
