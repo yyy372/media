@@ -1211,11 +1211,13 @@ def _prepare_segmented_context(
 
 def _part_word_count(ctx, part):
     part_dur = max(1.0, float(part.get("end", 0)) - float(part.get("start", 0)))
+    source_cap = int(round((part_dur / 60.0) * 60 * (1 - ctx["ratio_pct"] / 100.0) * 5))
     if ctx["base_words"] > 0:
-        words = ctx["base_words"]
+        # 段落原片本身太短时，文案字数不能超过该段原片能承载的解说量
+        words = min(ctx["base_words"], source_cap) if source_cap > 0 else ctx["base_words"]
     else:
-        words = int(round((part_dur / 60.0) * 60 * (1 - ctx["ratio_pct"] / 100.0) * 5))
-    return max(120, min(3000, words))
+        words = source_cap
+    return max(60, min(3000, words))
 
 
 def _build_part_plot(ctx, part, words):

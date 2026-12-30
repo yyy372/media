@@ -150,6 +150,30 @@ class StorySegmenterTests(unittest.TestCase):
         self.assertAlmostEqual(22.0, parts[-1]["end"], places=1)
         self.assertGreaterEqual(parts[1]["start"], parts[0]["end"] - 0.01)
 
+    def test_rebalance_merges_short_and_splits_long_parts(self):
+        # 构造 0~2400s 的连续字幕块（每 3 秒一条）
+        srt_lines = []
+        for i in range(800):
+            st_s = i * 3
+            srt_lines.append(
+                f"{i + 1}\n00:{st_s // 60:02d}:{st_s % 60:02d},000 --> "
+                f"00:{(st_s + 3) // 60:02d}:{(st_s + 3) % 60:02d},000\n对白{i}\n"
+            )
+        srt = "\n".join(srt_lines)
+        blocks = op_detector.parse_srt_blocks(srt)
+        parts = [
+            {"part": 1, "title": "a", "start": 0.0, "end": 150.0, "summary": ""},
+            {"part": 2, "title": "b", "start": 150.0, "end": 300.0, "summary": ""},
+            {"part": 3, "title": "c", "start": 300.0, "end": 2400.0, "summary": ""},
+        ]
+        out = story_segmenter.rebalance_parts(parts, blocks, 10.0)
+        self.assertGreaterEqual(len(out), 3)
+        self.assertLessEqual(len(out), 5)
+        for p in out:
+            dur = p["end"] - p["start"]
+            self.assertGreater(dur, 300.0)
+            self.assertLess(dur, 900.0)
+
     def test_llm_split_parsed_and_normalized(self):
         fake_llm = lambda prompt: json.dumps({
             "parts": [
