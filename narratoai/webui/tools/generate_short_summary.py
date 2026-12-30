@@ -12,6 +12,7 @@ import json
 import time
 import traceback
 import html
+import hashlib
 import streamlit as st
 from loguru import logger
 
@@ -1030,7 +1031,242 @@ def _save_segmented_script(items, part_index):
     return save_path
 
 
-def generate_segmented_scripts(
+def _segmented_signature(
+    subtitle_paths,
+    video_paths,
+    prompt_category,
+    drama_genre,
+    original_sound_ratio,
+    target_duration_minutes,
+    narration_word_count,
+    part_count,
+    narration_language,
+    plot_analysis,
+):
+    raw = json.dumps(
+        {
+            "subtitle_paths": list(subtitle_paths or []),
+            "video_paths": list(video_paths or []),
+            "prompt_category": prompt_category,
+            "drama_genre": drama_genre,
+            "original_sound_ratio": int(original_sound_ratio or 0),
+            "target_duration_minutes": float(target_duration_minutes or 0.0),
+            "narration_word_count": int(narration_word_count or 0),
+            "part_count": int(part_count or 0),
+            "narration_language": narration_language,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+
+def _prepare_segmented_context(
+    params,
+    subtitle_path,
+    video_theme,
+    temperature,
+    tr,
+    plot_analysis=None,
+    subtitle_content=None,
+    video_paths=None,
+    narration_language="简体中文（中国）",
+    drama_genre="逆袭/复仇",
+    original_sound_ratio=30,
+    prompt_category=SHORT_DRAMA_PROMPT_CATEGORY,
+    part_count=0,
+    target_duration_minutes=0.0,
+    narration_word_count=0,
+    update_progress=None,
+):
+    """分段流程公共准备：读取字幕 -> 检测片头曲 -> 剧情分析 -> 按剧情架构拆段。"""
+    from app.services import op_detector
+    from app.services import story_segmenter
+
+    def _progress(p, msg=""):
+        if update_progress:
+            try:
+                update_progress(p, msg)
+            except Exception:
+                pass
+
+    selected_video_paths = _normalize_paths(
+        video_paths
+        or getattr(params, "video_origin_paths", [])
+        or getattr(params, "video_origin_path", "")
+    )
+    if not selected_video_paths:
+        st.error(tr("Please select video file first"))
+        return None
+
+    subtitle_paths = _normalize_paths(subtitle_path)
+    if not subtitle_paths or any(not os.path.exists(p) for p in subtitle_paths):
+        st.error(tr("Subtitle file does not exist"))
+        return None
+
+    _progress(5, "读取字幕…")
+    subtitle_content = str(subtitle_content or "").strip() or _build_combined_subtitle_content(
+        subtitle_paths, selected_video_paths
+    )
+    if not subtitle_content:
+        st.error(tr("Subtitle file is empty or unreadable"))
+        return None
+
+    text_provider = config.app.get("text_llm_provider", "gemini").lower()
+    text_api_key = config.app.get(f"text_{text_provider}_api_key")
+    text_model = config.app.get(f"text_{text_provider}_model_name")
+    text_base_url = config.app.get(f"text_{text_provider}_base_url")
+    analyzer = SubtitleAnalyzerAdapter(
+        text_api_key, text_model, text_base_url, text_provider, prompt_category=prompt_category
+    )
+
+    _progress(10, "检测片头曲/非剧情区间…")
+    subtitle_for_llm, cleaned_subtitle, exclude_ranges, exclude_note = _prepare_subtitle_with_exclusions(
+        subtitle_content, selected_video_paths, analyzer
+    )
+
+    analysis_text = str(plot_analysis or "").strip() or str(
+        st.session_state.get("segmented_plot_analysis") or ""
+    ).strip()
+    if not analysis_text:
+        _progress(15, "分析整集剧情…")
+        analysis_text = analyze_short_drama_plot(
+            subtitle_paths,
+            temperature,
+            tr,
+            subtitle_content=subtitle_for_llm,
+            short_name=video_theme,
+            video_paths=selected_video_paths,
+            prompt_category=prompt_category,
+        )
+        if not analysis_text:
+            return None
+    try:
+        st.session_state["segmented_plot_analysis"] = analysis_text
+    except Exception:
+        pass
+
+    _progress(22, "按剧情架构拆分段落…")
+    try:
+        video_duration = op_detector.probe_duration(selected_video_paths[0])
+    except Exception:
+        video_duration = 0.0
+    ratio_pct = max(0, min(90, int(original_sound_ratio or 0)))
+    target_minutes = float(target_duration_minutes or 0.0)
+    effective_part_count = int(part_count or 0)
+    if effective_part_count <= 0 and target_minutes > 0 and video_duration > 0:
+        effective_part_count = max(2, min(8, int(round((video_duration / 60.0) / target_minutes))))
+    parts = story_segmenter.split_story_arcs(
+        cleaned_subtitle,
+        llm_json_fn=analyzer.split_story_arcs,
+        part_count=effective_part_count,
+        video_duration=video_duration,
+    )
+    if not parts:
+        st.error("剧情分段失败：未能从字幕中切分出有效段落")
+        return None
+
+    if target_minutes > 0:
+        seg_narration_minutes = target_minutes * (1 - ratio_pct / 100.0)
+        base_words = int(round(seg_narration_minutes * 60 * 5))
+    elif narration_word_count and int(narration_word_count) > 0:
+        base_words = int(narration_word_count)
+    else:
+        base_words = 0
+
+    signature = _segmented_signature(
+        subtitle_paths,
+        selected_video_paths,
+        prompt_category,
+        drama_genre,
+        original_sound_ratio,
+        target_minutes,
+        narration_word_count,
+        part_count,
+        narration_language,
+        analysis_text,
+    )
+    return {
+        "selected_video_paths": selected_video_paths,
+        "subtitle_paths": subtitle_paths,
+        "analyzer": analyzer,
+        "subtitle_for_llm": subtitle_for_llm,
+        "cleaned_subtitle": cleaned_subtitle,
+        "exclude_ranges": exclude_ranges,
+        "exclude_note": exclude_note,
+        "analysis_text": analysis_text,
+        "video_duration": video_duration,
+        "ratio_pct": ratio_pct,
+        "target_minutes": target_minutes,
+        "parts": parts,
+        "base_words": base_words,
+        "signature": signature,
+        "sig_hash": signature[:8],
+        "prompt_category": prompt_category,
+        "narration_language": narration_language,
+        "drama_genre": drama_genre,
+        "original_sound_ratio": original_sound_ratio,
+    }
+
+
+def _part_word_count(ctx, part):
+    part_dur = max(1.0, float(part.get("end", 0)) - float(part.get("start", 0)))
+    if ctx["base_words"] > 0:
+        words = ctx["base_words"]
+    else:
+        words = int(round((part_dur / 60.0) * 60 * (1 - ctx["ratio_pct"] / 100.0) * 5))
+    return max(120, min(3000, words))
+
+
+def _build_part_plot(ctx, part, words):
+    from app.services import story_segmenter
+
+    target_minutes = ctx["target_minutes"]
+    ratio_pct = ctx["ratio_pct"]
+    part_plot = ctx["analysis_text"] + "\n\n" + story_segmenter.format_part_header(part)
+    if target_minutes > 0:
+        seg_narration_minutes = target_minutes * (1 - ratio_pct / 100.0)
+        part_plot += (
+            f"\n\n【本段目标】本段成片目标时长约 {target_minutes:g} 分钟（这是软目标，可上下浮动，"
+            f"按剧情自然节奏浮动约 15%~25% 即可，不要硬凑时长）；原片占比约 {ratio_pct}%（同样允许适当浮动）；"
+            f"解说文案约 {words} 字（约 {seg_narration_minutes:.1f} 分钟配音）。"
+            "请按这个目标安排本段的解说与原声片段，时长和占比合理浮动即可。"
+        )
+    part_plot += "\n\n注意：只围绕本段剧情生成解说文案和剪辑脚本，时间戳必须落在本段范围内，不要涉及本段之外的剧情。"
+    return part_plot
+
+
+def _generate_part_copy(ctx, part, idx, video_theme, temperature, tr=None):
+    """按单段字幕生成该段解说文案；返回 (part_copy, words) 或 (None, words)。"""
+    from app.services import story_segmenter
+
+    words = _part_word_count(ctx, part)
+    part_start = float(part.get("start", 0))
+    part_end = float(part.get("end", 0))
+    part_subtitle = story_segmenter.slice_subtitle_content(ctx["cleaned_subtitle"], part_start, part_end)
+    if not part_subtitle.strip():
+        logger.warning(f"第 {idx} 段字幕为空，跳过文案生成")
+        return None, words
+    part_subtitle_for_llm = (
+        f"{ctx['exclude_note']}\n\n{part_subtitle}" if ctx["exclude_note"] else part_subtitle
+    )
+    part_plot = _build_part_plot(ctx, part, words)
+    copy_res = ctx["analyzer"].generate_narration_copy(
+        short_name=video_theme,
+        plot_analysis=part_plot,
+        subtitle_content=part_subtitle_for_llm,
+        temperature=temperature,
+        narration_language=ctx["narration_language"],
+        drama_genre=ctx["drama_genre"],
+        narration_word_count=words,
+    )
+    if copy_res.get("status") != "success" or not str(copy_res.get("narration_copy", "")).strip():
+        logger.warning(f"第 {idx} 段文案生成失败: {copy_res.get('message')}")
+        return None, words
+    return str(copy_res["narration_copy"]).strip(), words
+
+
+def generate_segmented_narration_copies(
     params,
     subtitle_path,
     video_theme,
@@ -1047,18 +1283,11 @@ def generate_segmented_scripts(
     target_duration_minutes: float = 0.0,
     narration_word_count: int = 0,
 ):
-    """按剧情架构把整集拆成多段，每段独立生成解说文案 + 剪辑脚本（分别保存为单独脚本文件）。
-
-    注意：target_duration_minutes / original_sound_ratio / narration_word_count 均按“每一段”生效，
-    即每一段都按用户设置的目标成片时长与解说占比来生成文案和剪辑脚本。
-    """
-    from app.services import op_detector
-    from app.services import story_segmenter
-
+    """第一步：根据字幕按剧情架构拆段，并为每一段生成解说文案（可先审核修改，再生成剪辑脚本）。"""
     progress_bar = st.empty()
     status_text = st.empty()
 
-    def update_progress(progress: float, message: str = ""):
+    def update_progress(progress, message=""):
         try:
             progress_bar.progress(min(100.0, max(0.0, float(progress))))
             status_text.text(_format_progress_status(progress, message, tr))
@@ -1066,131 +1295,182 @@ def generate_segmented_scripts(
             pass
 
     try:
-        selected_video_paths = _normalize_paths(
-            video_paths
-            or getattr(params, "video_origin_paths", [])
-            or getattr(params, "video_origin_path", "")
+        ctx = _prepare_segmented_context(
+            params,
+            subtitle_path,
+            video_theme,
+            temperature,
+            tr,
+            plot_analysis=plot_analysis,
+            subtitle_content=subtitle_content,
+            video_paths=video_paths,
+            narration_language=narration_language,
+            drama_genre=drama_genre,
+            original_sound_ratio=original_sound_ratio,
+            prompt_category=prompt_category,
+            part_count=part_count,
+            target_duration_minutes=target_duration_minutes,
+            narration_word_count=narration_word_count,
+            update_progress=update_progress,
         )
-        if not selected_video_paths:
-            st.error(tr("Please select video file first"))
+        if not ctx:
             return []
 
-        subtitle_paths = _normalize_paths(subtitle_path)
-        if not subtitle_paths or any(not os.path.exists(p) for p in subtitle_paths):
-            st.error(tr("Subtitle file does not exist"))
-            return []
-
-        update_progress(5, "读取字幕…")
-        subtitle_content = str(subtitle_content or "").strip() or _build_combined_subtitle_content(
-            subtitle_paths, selected_video_paths
-        )
-        if not subtitle_content:
-            st.error(tr("Subtitle file is empty or unreadable"))
-            return []
-
-        text_provider = config.app.get("text_llm_provider", "gemini").lower()
-        text_api_key = config.app.get(f"text_{text_provider}_api_key")
-        text_model = config.app.get(f"text_{text_provider}_model_name")
-        text_base_url = config.app.get(f"text_{text_provider}_base_url")
-        analyzer = SubtitleAnalyzerAdapter(
-            text_api_key, text_model, text_base_url, text_provider, prompt_category=prompt_category
-        )
-
-        update_progress(10, "检测片头曲/非剧情区间…")
-        subtitle_for_llm, cleaned_subtitle, exclude_ranges, exclude_note = _prepare_subtitle_with_exclusions(
-            subtitle_content, selected_video_paths, analyzer
-        )
-
-        analysis_text = str(plot_analysis or "").strip()
-        if not analysis_text:
-            update_progress(15, "分析整集剧情…")
-            analysis_text = analyze_short_drama_plot(
-                subtitle_paths, temperature, tr,
-                subtitle_content=subtitle_for_llm,
-                short_name=video_theme,
-                video_paths=selected_video_paths,
-                prompt_category=prompt_category,
+        copies = []
+        total_parts = len(ctx["parts"])
+        for idx, part in enumerate(ctx["parts"], 1):
+            update_progress(
+                25 + 70.0 * (idx - 1) / max(1, total_parts),
+                f"第 {idx}/{total_parts} 段《{part.get('title', '')}》生成解说文案…",
             )
-            if not analysis_text:
-                return []
+            part_copy, words = _generate_part_copy(ctx, part, idx, video_theme, temperature, tr)
+            if not part_copy:
+                continue
+            item = {
+                "part": idx,
+                "title": part.get("title") or f"第{idx}段",
+                "start": float(part.get("start", 0)),
+                "end": float(part.get("end", 0)),
+                "summary": part.get("summary") or "",
+                "narration_copy": part_copy,
+                "word_count": words,
+                "target_duration_minutes": ctx["target_minutes"],
+                "original_sound_ratio": ctx["ratio_pct"],
+                "signature": ctx["signature"],
+                "sig_hash": ctx["sig_hash"],
+            }
+            copies.append(item)
+            try:
+                st.session_state[f"seg_copy_{ctx['sig_hash']}_{idx}"] = part_copy
+            except Exception:
+                pass
 
-        update_progress(22, "按剧情架构拆分段落…")
+        if copies:
+            st.session_state["segmented_copies"] = copies
+            st.session_state["segmented_signature"] = ctx["signature"]
+            update_progress(100, "分段解说文案生成完成")
+            st.success(
+                f"已按剧情架构生成 {len(copies)} 段解说文案，可以先审核/修改每段文案，再点「生成剪辑脚本」逐段生成脚本"
+            )
+        else:
+            st.error("分段解说文案全部生成失败，请查看日志")
+        return copies
+    except Exception as err:
+        st.error(f"{tr('Generation error')}: {str(err)}")
+        logger.exception(f"分段生成解说文案时发生错误\n{traceback.format_exc()}")
+        return []
+    finally:
+        time.sleep(1.5)
         try:
-            video_duration = op_detector.probe_duration(selected_video_paths[0])
+            progress_bar.empty()
+            status_text.empty()
         except Exception:
-            video_duration = 0.0
-        ratio_pct = max(0, min(90, int(original_sound_ratio or 0)))
-        target_minutes = float(target_duration_minutes or 0.0)
-        effective_part_count = int(part_count or 0)
-        # 分段数未指定时，按“每段目标时长”推算应拆几段（如 42 分钟剧集、每段 10 分钟 -> 4 段）
-        if effective_part_count <= 0 and target_minutes > 0 and video_duration > 0:
-            effective_part_count = max(2, min(8, int(round((video_duration / 60.0) / target_minutes))))
-        parts = story_segmenter.split_story_arcs(
-            cleaned_subtitle,
-            llm_json_fn=analyzer.split_story_arcs,
-            part_count=effective_part_count,
-            video_duration=video_duration,
+            pass
+
+
+def generate_segmented_scripts(
+    params,
+    subtitle_path,
+    video_theme,
+    temperature,
+    tr=lambda key: key,
+    plot_analysis=None,
+    subtitle_content=None,
+    video_paths=None,
+    narration_language: str = "简体中文（中国）",
+    drama_genre: str = "逆袭/复仇",
+    original_sound_ratio: int = 30,
+    prompt_category: str = SHORT_DRAMA_PROMPT_CATEGORY,
+    part_count: int = 0,
+    target_duration_minutes: float = 0.0,
+    narration_word_count: int = 0,
+    segmented_copies=None,
+):
+    """第二步：使用每段解说文案（优先用用户审核/修改过的分段文案），逐段生成剪辑脚本。
+
+    如果还没有分段文案，会先自动按字幕生成每段文案再继续匹配脚本。
+    """
+    from app.services import op_detector
+    from app.services import story_segmenter
+
+    progress_bar = st.empty()
+    status_text = st.empty()
+
+    def update_progress(progress, message=""):
+        try:
+            progress_bar.progress(min(100.0, max(0.0, float(progress))))
+            status_text.text(_format_progress_status(progress, message, tr))
+        except Exception:
+            pass
+
+    try:
+        ctx = _prepare_segmented_context(
+            params,
+            subtitle_path,
+            video_theme,
+            temperature,
+            tr,
+            plot_analysis=plot_analysis,
+            subtitle_content=subtitle_content,
+            video_paths=video_paths,
+            narration_language=narration_language,
+            drama_genre=drama_genre,
+            original_sound_ratio=original_sound_ratio,
+            prompt_category=prompt_category,
+            part_count=part_count,
+            target_duration_minutes=target_duration_minutes,
+            narration_word_count=narration_word_count,
+            update_progress=update_progress,
         )
-        if not parts:
-            st.error("剧情分段失败：未能从字幕中切分出有效段落")
+        if not ctx:
             return []
 
-        # 每段的文案字数：优先按用户设置的“每段目标成片时长 × 解说占比”计算
-        if target_minutes > 0:
-            seg_narration_minutes = target_minutes * (1 - ratio_pct / 100.0)
-            base_words = int(round(seg_narration_minutes * 60 * 5))
-        elif narration_word_count and int(narration_word_count) > 0:
-            base_words = int(narration_word_count)
+        # 优先复用当前分段文案（含用户在文本框中修改后的版本）
+        stored_copies = segmented_copies or st.session_state.get("segmented_copies") or []
+        copy_by_part = {}
+        sig_matches = bool(segmented_copies) or st.session_state.get("segmented_signature") == ctx["signature"]
+        if sig_matches:
+            for c in stored_copies:
+                try:
+                    part_no = int(c.get("part") or 0)
+                except (TypeError, ValueError):
+                    part_no = 0
+                if part_no <= 0:
+                    continue
+                edited_key = f"seg_copy_{ctx['sig_hash']}_{part_no}"
+                edited = st.session_state.get(edited_key)
+                text = (edited if isinstance(edited, str) and edited.strip() else str(c.get("narration_copy") or "")).strip()
+                if text:
+                    copy_by_part[part_no] = text
+        if copy_by_part:
+            logger.info(f"复用已有分段解说文案: {len(copy_by_part)} 段")
         else:
-            base_words = 0
+            update_progress(24, "尚未生成分段文案，先按字幕生成每段文案…")
 
         results = []
-        total_parts = len(parts)
-        for idx, part in enumerate(parts, 1):
+        total_parts = len(ctx["parts"])
+        for idx, part in enumerate(ctx["parts"], 1):
             part_start = float(part.get("start", 0))
             part_end = float(part.get("end", 0))
-            part_dur = max(1.0, part_end - part_start)
-            part_minutes = part_dur / 60.0
-            if base_words > 0:
-                words = base_words
-            else:
-                words = int(round(part_minutes * 60 * (1 - ratio_pct / 100.0) * 5))
-            words = max(120, min(3000, words))
+            part_minutes = max(1.0, part_end - part_start) / 60.0
+            words = _part_word_count(ctx, part)
             update_progress(
                 25 + 65.0 * (idx - 1) / max(1, total_parts),
-                f"第 {idx}/{total_parts} 段《{part.get('title', '')}》生成文案与脚本…",
+                f"第 {idx}/{total_parts} 段《{part.get('title', '')}》生成剪辑脚本…",
             )
-            part_subtitle = story_segmenter.slice_subtitle_content(cleaned_subtitle, part_start, part_end)
+            part_subtitle = story_segmenter.slice_subtitle_content(ctx["cleaned_subtitle"], part_start, part_end)
             if not part_subtitle.strip():
                 logger.warning(f"第 {idx} 段字幕为空，跳过")
                 continue
             part_subtitle_for_llm = (
-                f"{exclude_note}\n\n{part_subtitle}" if exclude_note else part_subtitle
+                f"{ctx['exclude_note']}\n\n{part_subtitle}" if ctx["exclude_note"] else part_subtitle
             )
-            part_plot = analysis_text + "\n\n" + story_segmenter.format_part_header(part)
-            if target_minutes > 0:
-                seg_narration_minutes = target_minutes * (1 - ratio_pct / 100.0)
-                part_plot += (
-                    f"\n\n【本段目标】本段成片目标时长约 {target_minutes:g} 分钟（这是软目标，可上下浮动，"
-                    f"按剧情自然节奏浮动约 15%~25% 即可，不要硬凑时长）；原片占比约 {ratio_pct}%（同样允许适当浮动）；"
-                    f"解说文案约 {words} 字（约 {seg_narration_minutes:.1f} 分钟配音）。"
-                    "请按这个目标安排本段的解说与原声片段，时长和占比合理浮动即可。"
-                )
-            part_plot += "\n\n注意：只围绕本段剧情生成解说文案和剪辑脚本，时间戳必须落在本段范围内，不要涉及本段之外的剧情。"
-
-            copy_res = analyzer.generate_narration_copy(
-                short_name=video_theme,
-                plot_analysis=part_plot,
-                subtitle_content=part_subtitle_for_llm,
-                temperature=temperature,
-                narration_language=narration_language,
-                drama_genre=drama_genre,
-                narration_word_count=words,
-            )
-            if copy_res.get("status") != "success" or not str(copy_res.get("narration_copy", "")).strip():
-                logger.warning(f"第 {idx} 段文案生成失败: {copy_res.get('message')}")
-                continue
-            part_copy = str(copy_res["narration_copy"]).strip()
+            part_copy = copy_by_part.get(idx)
+            if not part_copy:
+                part_copy, words = _generate_part_copy(ctx, part, idx, video_theme, temperature, tr)
+                if not part_copy:
+                    continue
+            part_plot = _build_part_plot(ctx, part, words)
 
             try:
                 match_kwargs = dict(
@@ -1205,10 +1485,15 @@ def generate_segmented_scripts(
                 match_res = None
                 if config.app.get("llm_chunked_enabled", True) and len(part_subtitle_for_llm) > _chunk_max:
                     match_res = _match_script_chunked(
-                        analyzer, part_subtitle, part_copy, "", _chunk_max, **match_kwargs
+                        analyzer=ctx["analyzer"],
+                        subtitle_content=part_subtitle,
+                        narration_copy=part_copy,
+                        scene_suffix="",
+                        max_chars=_chunk_max,
+                        **match_kwargs,
                     )
                 if not match_res:
-                    match_res = analyzer.match_narration_copy_to_script(
+                    match_res = ctx["analyzer"].match_narration_copy_to_script(
                         subtitle_content=part_subtitle_for_llm,
                         narration_copy=part_copy,
                         **match_kwargs,
@@ -1223,9 +1508,9 @@ def generate_segmented_scripts(
             items = data.get("items") if isinstance(data, dict) else None
             if not isinstance(items, list) or not items:
                 continue
-            items = _normalize_narration_items_video_sources(items, selected_video_paths)
-            if exclude_ranges:
-                items, _ = op_detector.filter_script_items(items, exclude_ranges)
+            items = _normalize_narration_items_video_sources(items, ctx["selected_video_paths"])
+            if ctx["exclude_ranges"]:
+                items, _ = op_detector.filter_script_items(items, ctx["exclude_ranges"])
             # 限制在本段范围内（LLM 偶尔越界）
             bounded = []
             for it in items:
@@ -1254,14 +1539,14 @@ def generate_segmented_scripts(
                 "script_path": script_path,
                 "items": items,
                 "word_count": words,
-                "target_duration_minutes": target_minutes,
-                "original_sound_ratio": ratio_pct,
+                "target_duration_minutes": ctx["target_minutes"],
+                "original_sound_ratio": ctx["ratio_pct"],
             })
 
         if results:
             st.session_state["segmented_scripts"] = results
             update_progress(100, "剧情分段脚本生成完成")
-            st.success(f"已按剧情架构生成 {len(results)} 段解说脚本，可逐段或一键批量生成视频")
+            st.success(f"已按剧情架构生成 {len(results)} 段剪辑脚本，可逐段或一键批量生成视频")
         else:
             st.error("剧情分段脚本全部生成失败，请查看日志")
         return results

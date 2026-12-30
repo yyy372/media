@@ -29,6 +29,7 @@ from webui.tools.generate_short_summary import (
     analyze_short_drama_plot,
     generate_script_short_sunmmary,
     generate_segmented_scripts,
+    generate_segmented_narration_copies,
     generate_short_drama_narration_copy,
 )
 
@@ -2104,7 +2105,8 @@ def render_script_buttons(tr, params):
                     pass
         if st.session_state.get(segmented_enabled_key, False):
             st.caption(
-                f"分段模式下：上方「目标成片时长」{target_duration_minutes:g} 分钟（软目标，可上下浮动）、"
+                f"分段模式分两步：先点「生成解说文案」按剧情分段生成每段文案（可修改），再点「生成剪辑脚本」逐段匹配画面。"
+                f"上方「目标成片时长」{target_duration_minutes:g} 分钟（软目标，可上下浮动）、"
                 f"「原片占比」{original_sound_ratio}%（可适当浮动）、「文案字数」"
                 f"{int(st.session_state.get(narration_word_count_key, 0) or 0)} 字，均按每一段生效。"
             )
@@ -2197,31 +2199,52 @@ def render_script_buttons(tr, params):
             plot_analysis = st.session_state.get(plot_analysis_key, '')
 
         if narration_copy_clicked:
-            with st.spinner(tr("Generating narration copy...")):
-                copy_result = generate_short_drama_narration_copy(
+            _seg_enabled_key = _summary_state_key(summary_config, "segmented_enabled")
+            _seg_parts_key = _summary_state_key(summary_config, "segmented_parts")
+            if st.session_state.get(_seg_enabled_key, False):
+                generate_segmented_narration_copies(
+                    params,
                     subtitle_paths,
                     video_theme,
                     temperature,
                     tr,
                     plot_analysis=plot_analysis,
                     subtitle_content=st.session_state.get('subtitle_content', ''),
-                    enable_web_search=web_search_enabled,
                     video_paths=_selected_video_paths(),
                     narration_language=narration_language,
                     drama_genre=drama_genre,
-                    narration_word_count=narration_word_count,
+                    original_sound_ratio=original_sound_ratio,
                     prompt_category=summary_config["prompt_category"],
-                    search_keywords=summary_config["search_keywords"],
-                    empty_title_message_key=summary_config["empty_title_message_key"],
-                    web_search_context_description=summary_config["web_search_context_description"],
-            )
-            if copy_result:
-                st.session_state[narration_copy_key] = copy_result["narration_copy"]
-                if not plot_analysis:
-                    st.session_state[plot_analysis_key] = copy_result["plot_analysis"]
-                st.session_state[plot_source_key] = subtitle_path
-                st.session_state[plot_signature_key] = current_signature
-                st.success(tr("Narration copy generated successfully"))
+                    part_count=int(st.session_state.get(_seg_parts_key, 0) or 0),
+                    target_duration_minutes=float(st.session_state.get(target_duration_key, 0.0) or 0.0),
+                    narration_word_count=int(st.session_state.get(narration_word_count_key, 0) or 0),
+                )
+            else:
+                with st.spinner(tr("Generating narration copy...")):
+                    copy_result = generate_short_drama_narration_copy(
+                        subtitle_paths,
+                        video_theme,
+                        temperature,
+                        tr,
+                        plot_analysis=plot_analysis,
+                        subtitle_content=st.session_state.get('subtitle_content', ''),
+                        enable_web_search=web_search_enabled,
+                        video_paths=_selected_video_paths(),
+                        narration_language=narration_language,
+                        drama_genre=drama_genre,
+                        narration_word_count=narration_word_count,
+                        prompt_category=summary_config["prompt_category"],
+                        search_keywords=summary_config["search_keywords"],
+                        empty_title_message_key=summary_config["empty_title_message_key"],
+                        web_search_context_description=summary_config["web_search_context_description"],
+                )
+                if copy_result:
+                    st.session_state[narration_copy_key] = copy_result["narration_copy"]
+                    if not plot_analysis:
+                        st.session_state[plot_analysis_key] = copy_result["plot_analysis"]
+                    st.session_state[plot_source_key] = subtitle_path
+                    st.session_state[plot_signature_key] = current_signature
+                    st.success(tr("Narration copy generated successfully"))
 
         if action_clicked:
             _seg_enabled_key = _summary_state_key(summary_config, "segmented_enabled")
@@ -2268,29 +2291,61 @@ def render_script_buttons(tr, params):
     if script_path in SUMMARY_SCRIPT_MODES:
         summary_config = _summary_mode_config(script_path)
         narration_copy_key = _summary_state_key(summary_config, "narration_copy")
-        if narration_copy_key not in st.session_state:
-            st.session_state[narration_copy_key] = str(
-                ui_state.load_ui_state().get(narration_copy_key, "") or ""
+        _seg_enabled_key_view = _summary_state_key(summary_config, "segmented_enabled")
+        try:
+            from app.services import op_detector as _opd
+            def _short_clock(sec):
+                return _opd.fmt_clock(sec)[3:8]
+        except Exception:
+            def _short_clock(sec):
+                return f"{int(sec // 60):02d}:{int(sec % 60):02d}"
+
+        if st.session_state.get(_seg_enabled_key_view, False):
+            seg_copies = st.session_state.get("segmented_copies") or []
+            if seg_copies:
+                st.markdown("#### 📝 分段解说文案（可审核/修改，再点「生成剪辑脚本」逐段匹配画面）")
+                for c in seg_copies:
+                    _key = f"seg_copy_{c.get('sig_hash') or ''}_{c.get('part')}"
+                    if _key not in st.session_state:
+                        st.session_state[_key] = str(c.get("narration_copy") or "")
+                    _target = c.get("target_duration_minutes") or 0
+                    _ratio = c.get("original_sound_ratio")
+                    _target_txt = (
+                        f" | 目标 {_target:g} 分钟/原片 {_ratio}%/解说 {c.get('word_count', 0)} 字"
+                        if _target else ""
+                    )
+                    st.caption(
+                        f"第{c.get('part')}段《{c.get('title', '')}》 "
+                        f"{_short_clock(c.get('start', 0))}-{_short_clock(c.get('end', 0))}{_target_txt} | "
+                        f"{(c.get('summary') or '')[:80]}"
+                    )
+                    st.text_area(
+                        f"第{c.get('part')}段解说文案",
+                        key=_key,
+                        height=130,
+                        label_visibility="collapsed",
+                    )
+                    c["narration_copy"] = str(st.session_state.get(_key, "") or "")
+                st.session_state["segmented_copies"] = seg_copies
+            else:
+                st.caption("分段模式下：先点「生成解说文案」按剧情分段生成每段文案（可修改），再点「生成剪辑脚本」逐段生成脚本。")
+        else:
+            if narration_copy_key not in st.session_state:
+                st.session_state[narration_copy_key] = str(
+                    ui_state.load_ui_state().get(narration_copy_key, "") or ""
+                )
+            st.text_area(
+                tr(summary_config["narration_copy_label_key"]),
+                key=narration_copy_key,
+                height=220,
+                help=tr("Narration Copy Help"),
             )
-        st.text_area(
-            tr(summary_config["narration_copy_label_key"]),
-            key=narration_copy_key,
-            height=220,
-            help=tr("Narration Copy Help"),
-        )
-        ui_state.save_ui_state({
-            narration_copy_key: str(st.session_state.get(narration_copy_key, "") or "")
-        })
+            ui_state.save_ui_state({
+                narration_copy_key: str(st.session_state.get(narration_copy_key, "") or "")
+            })
 
         seg_results = st.session_state.get("segmented_scripts") or []
         if seg_results:
-            try:
-                from app.services import op_detector as _opd
-                def _short_clock(sec):
-                    return _opd.fmt_clock(sec)[3:8]
-            except Exception:
-                def _short_clock(sec):
-                    return f"{int(sec // 60):02d}:{int(sec % 60):02d}"
             st.markdown("#### 🎬 剧情分段脚本（每段可独立成片）")
             for seg in seg_results:
                 seg_cols = st.columns([4.2, 1.0], vertical_alignment="center")
