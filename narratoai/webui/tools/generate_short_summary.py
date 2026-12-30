@@ -1044,8 +1044,14 @@ def generate_segmented_scripts(
     original_sound_ratio: int = 30,
     prompt_category: str = SHORT_DRAMA_PROMPT_CATEGORY,
     part_count: int = 0,
+    target_duration_minutes: float = 0.0,
+    narration_word_count: int = 0,
 ):
-    """按剧情架构把整集拆成多段，每段独立生成解说文案 + 剪辑脚本（分别保存为单独脚本文件）。"""
+    """按剧情架构把整集拆成多段，每段独立生成解说文案 + 剪辑脚本（分别保存为单独脚本文件）。
+
+    注意：target_duration_minutes / original_sound_ratio / narration_word_count 均按“每一段”生效，
+    即每一段都按用户设置的目标成片时长与解说占比来生成文案和剪辑脚本。
+    """
     from app.services import op_detector
     from app.services import story_segmenter
 
@@ -1113,15 +1119,30 @@ def generate_segmented_scripts(
             video_duration = op_detector.probe_duration(selected_video_paths[0])
         except Exception:
             video_duration = 0.0
+        ratio_pct = max(0, min(90, int(original_sound_ratio or 0)))
+        target_minutes = float(target_duration_minutes or 0.0)
+        effective_part_count = int(part_count or 0)
+        # 分段数未指定时，按“每段目标时长”推算应拆几段（如 42 分钟剧集、每段 10 分钟 -> 4 段）
+        if effective_part_count <= 0 and target_minutes > 0 and video_duration > 0:
+            effective_part_count = max(2, min(8, int(round((video_duration / 60.0) / target_minutes))))
         parts = story_segmenter.split_story_arcs(
             cleaned_subtitle,
             llm_json_fn=analyzer.split_story_arcs,
-            part_count=int(part_count or 0),
+            part_count=effective_part_count,
             video_duration=video_duration,
         )
         if not parts:
             st.error("剧情分段失败：未能从字幕中切分出有效段落")
             return []
+
+        # 每段的文案字数：优先按用户设置的“每段目标成片时长 × 解说占比”计算
+        if target_minutes > 0:
+            seg_narration_minutes = target_minutes * (1 - ratio_pct / 100.0)
+            base_words = int(round(seg_narration_minutes * 60 * 5))
+        elif narration_word_count and int(narration_word_count) > 0:
+            base_words = int(narration_word_count)
+        else:
+            base_words = 0
 
         results = []
         total_parts = len(parts)
@@ -1130,7 +1151,10 @@ def generate_segmented_scripts(
             part_end = float(part.get("end", 0))
             part_dur = max(1.0, part_end - part_start)
             part_minutes = part_dur / 60.0
-            words = int(round(part_minutes * 60 * (1 - max(0, min(90, int(original_sound_ratio))) / 100.0) * 5))
+            if base_words > 0:
+                words = base_words
+            else:
+                words = int(round(part_minutes * 60 * (1 - ratio_pct / 100.0) * 5))
             words = max(120, min(3000, words))
             update_progress(
                 25 + 65.0 * (idx - 1) / max(1, total_parts),
@@ -1144,6 +1168,14 @@ def generate_segmented_scripts(
                 f"{exclude_note}\n\n{part_subtitle}" if exclude_note else part_subtitle
             )
             part_plot = analysis_text + "\n\n" + story_segmenter.format_part_header(part)
+            if target_minutes > 0:
+                seg_narration_minutes = target_minutes * (1 - ratio_pct / 100.0)
+                part_plot += (
+                    f"\n\n【本段目标】本段成片目标时长约 {target_minutes:g} 分钟（这是软目标，可上下浮动，"
+                    f"按剧情自然节奏浮动约 15%~25% 即可，不要硬凑时长）；原片占比约 {ratio_pct}%（同样允许适当浮动）；"
+                    f"解说文案约 {words} 字（约 {seg_narration_minutes:.1f} 分钟配音）。"
+                    "请按这个目标安排本段的解说与原声片段，时长和占比合理浮动即可。"
+                )
             part_plot += "\n\n注意：只围绕本段剧情生成解说文案和剪辑脚本，时间戳必须落在本段范围内，不要涉及本段之外的剧情。"
 
             copy_res = analyzer.generate_narration_copy(
@@ -1222,6 +1254,8 @@ def generate_segmented_scripts(
                 "script_path": script_path,
                 "items": items,
                 "word_count": words,
+                "target_duration_minutes": target_minutes,
+                "original_sound_ratio": ratio_pct,
             })
 
         if results:

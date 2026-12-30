@@ -2102,6 +2102,12 @@ def render_script_buttons(tr, params):
                     )
                 except Exception:
                     pass
+        if st.session_state.get(segmented_enabled_key, False):
+            st.caption(
+                f"分段模式下：上方「目标成片时长」{target_duration_minutes:g} 分钟（软目标，可上下浮动）、"
+                f"「原片占比」{original_sound_ratio}%（可适当浮动）、「文案字数」"
+                f"{int(st.session_state.get(narration_word_count_key, 0) or 0)} 字，均按每一段生效。"
+            )
 
         ui_state.save_ui_state({
             type_option_key: st.session_state.get(type_option_key, summary_config["default_type"]),
@@ -2235,6 +2241,8 @@ def render_script_buttons(tr, params):
                     original_sound_ratio=original_sound_ratio,
                     prompt_category=summary_config["prompt_category"],
                     part_count=int(st.session_state.get(_seg_parts_key, 0) or 0),
+                    target_duration_minutes=float(st.session_state.get(target_duration_key, 0.0) or 0.0),
+                    narration_word_count=int(st.session_state.get(narration_word_count_key, 0) or 0),
                 )
             else:
                 generate_script_short_sunmmary(
@@ -2287,10 +2295,16 @@ def render_script_buttons(tr, params):
             for seg in seg_results:
                 seg_cols = st.columns([4.2, 1.0], vertical_alignment="center")
                 with seg_cols[0]:
+                    _seg_target = seg.get('target_duration_minutes') or 0
+                    _seg_ratio = seg.get('original_sound_ratio')
+                    _seg_target_txt = (
+                        f" | 目标 {_seg_target:g} 分钟/原片 {_seg_ratio}%/解说 {seg.get('word_count', 0)} 字"
+                        if _seg_target else ""
+                    )
                     st.caption(
                         f"第{seg['part']}段《{seg['title']}》 "
                         f"{_short_clock(seg['start'])}-{_short_clock(seg['end'])} | "
-                        f"{len(seg.get('items') or [])} 个片段 | {(seg.get('summary') or '')[:80]}"
+                        f"{len(seg.get('items') or [])} 个片段{_seg_target_txt} | {(seg.get('summary') or '')[:80]}"
                     )
                 with seg_cols[1]:
                     if st.button("加载此段脚本", key=f"load_seg_{seg['part']}_{os.path.basename(seg['script_path'])}", use_container_width=True):
