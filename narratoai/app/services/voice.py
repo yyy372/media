@@ -1898,25 +1898,42 @@ def tts_multiple(task_id: str, list_script: list, voice_name: str, voice_rate: f
 
             text = item['narration']
 
-            # 片段级 TTS 缓存：文案/引擎/音色/语速不变时直接复用，支持增量重渲染
+            # 片段级 TTS 缓存：文案/引擎/音色/语速/模型配置不变时复用音频与对齐字幕
+            cache_extra_parts = []
+            _cfg_sec = getattr(config, tts_engine, None)
+            if isinstance(_cfg_sec, dict):
+                for _k in ("model_name", "model", "base_url", "api_url", "voice_type", "cluster", "region", "infer_mode"):
+                    _v = _cfg_sec.get(_k)
+                    if _v not in (None, ""):
+                        cache_extra_parts.append(f"{_k}={_v}")
+            cache_extra = "|".join(cache_extra_parts)
             cache_key = hashlib.md5(
-                f"{text}|{tts_engine}|{voice_name}|{voice_rate}|{voice_pitch}".encode("utf-8")
+                f"{text}|{tts_engine}|{voice_name}|{voice_rate}|{voice_pitch}|{cache_extra}".encode("utf-8")
             ).hexdigest()
-            cache_file = os.path.join(tts_cache_dir, cache_key + audio_extension)
+            cache_base = os.path.join(tts_cache_dir, cache_key)
+            cache_file = cache_base + audio_extension
+            cache_subtitle = cache_base + ".srt"
             if os.path.isfile(cache_file) and os.path.getsize(cache_file) > 0:
                 shutil.copy2(cache_file, audio_file)
                 duration = get_audio_duration_from_file(audio_file)
                 if duration <= 0:
                     duration = max(1.0, len(text) * 0.25)
+                cached_subtitle = ""
+                if os.path.isfile(cache_subtitle) and os.path.getsize(cache_subtitle) > 0:
+                    try:
+                        shutil.copy2(cache_subtitle, subtitle_file)
+                        cached_subtitle = subtitle_file
+                    except Exception:
+                        cached_subtitle = ""
                 tts_results.append({
                     "_id": item['_id'],
                     "timestamp": item['timestamp'],
                     "audio_file": audio_file,
-                    "subtitle_file": "",
+                    "subtitle_file": cached_subtitle,
                     "duration": duration,
                     "text": text,
                 })
-                logger.info(f"♻️  TTS 命中缓存: {audio_file}")
+                logger.info(f"♻️  TTS 命中缓存: {audio_file}" + ("（含对齐字幕）" if cached_subtitle else ""))
                 continue
 
             sub_maker = tts(
@@ -1981,9 +1998,9 @@ def tts_multiple(task_id: str, list_script: list, voice_name: str, voice_rate: f
                     _, duration = create_subtitle(sub_maker=sub_maker, text=text, subtitle_file=subtitle_file)
                     if not (subtitle_file and os.path.isfile(subtitle_file) and os.path.getsize(subtitle_file) > 0):
                         subtitle_file = ""
-                        actual_duration = get_audio_duration_from_file(audio_file)
-                        if actual_duration > 0:
-                            duration = actual_duration
+                    actual_duration = get_audio_duration_from_file(audio_file)
+                    if actual_duration > 0:
+                        duration = actual_duration
 
             tts_results.append({
                 "_id": item['_id'],
@@ -1996,6 +2013,10 @@ def tts_multiple(task_id: str, list_script: list, voice_name: str, voice_rate: f
             try:
                 if os.path.isfile(audio_file) and os.path.getsize(audio_file) > 0:
                     shutil.copy2(audio_file, cache_file)
+                if subtitle_file and os.path.isfile(subtitle_file) and os.path.getsize(subtitle_file) > 0:
+                    shutil.copy2(subtitle_file, cache_subtitle)
+                elif os.path.isfile(cache_subtitle):
+                    os.remove(cache_subtitle)
             except Exception:
                 pass
             logger.info(f"已生成音频文件: {audio_file}")

@@ -389,18 +389,24 @@ def _condense_subtitle_content(subtitle_content: str, prompt_category: str, temp
     if len(chunks) <= 1:
         return subtitle_content
     try:
-        analyzer = _get_text_analyzer(prompt_category)
-        summaries = []
-        for idx, chunk in enumerate(chunks, start=1):
+        from concurrent.futures import ThreadPoolExecutor
+
+        workers = max(1, min(4, int(config.app.get("llm_chunk_workers", 3) or 3)))
+
+        def summarize_chunk(idx_chunk):
+            idx, chunk = idx_chunk
+            analyzer = _get_text_analyzer(prompt_category)
             prompt = (
-                f"以下是第 {idx}/{len(chunks)} 段视频字幕（含时间戳）。请用 200~400 字总结本段剧情要点、"
-                "关键人物动作与情绪转折，保留关键时间戳（如 00:12:30 附近发生什么），不要遗漏高潮/反转。"
-                "只输出总结正文。\n\n" + chunk
+                f"以下是第 {idx}/{len(chunks)} 段视频字幕（含时间戳）。请用 120~200 字概括本段关键剧情、"
+                "人物动作、情绪转折和关键时间戳，不要展开分析、不要评论，只输出摘要正文。\n\n" + chunk
             )
-            summary = analyzer._generate_plain_text(prompt, "你是专业的影视剧情分析师，擅长提炼剧情时间线。", min(float(temperature), 0.3))
-            summaries.append(f"【第 {idx} 段字幕摘要（原文时间范围见段内时间戳）】\n{summary}")
+            summary = analyzer._generate_plain_text(prompt, "你是影视剧情分析师，只输出精炼时间线摘要。", min(float(temperature), 0.3))
+            return f"【第 {idx} 段字幕摘要】\n{summary}"
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            summaries = list(pool.map(summarize_chunk, list(enumerate(chunks, start=1))))
         condensed = "\n\n".join(summaries)
-        logger.info(f"长字幕分层摘要完成: {len(subtitle_content)} 字 -> {len(condensed)} 字（{len(chunks)} 块）")
+        logger.info(f"长字幕分层摘要完成: {len(subtitle_content)} 字 -> {len(condensed)} 字（{len(chunks)} 块，{workers} 并发）")
         return condensed
     except Exception as exc:
         logger.warning(f"长字幕分层摘要失败，回退使用原字幕: {exc}")
@@ -413,27 +419,41 @@ def _match_script_chunked(analyzer, subtitle_content: str, narration_copy: str, 
     chunks = _split_subtitle_chunks(subtitle_content, max_chars=max_chars)
     if len(chunks) <= 1:
         return None
-    all_items = []
-    for idx, chunk in enumerate(chunks, start=1):
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = max(1, min(4, int(config.app.get("llm_chunk_workers", 3) or 3)))
+
+    def match_chunk(idx_chunk):
+        idx, chunk = idx_chunk
         chunk_input = (
             chunk + (scene_suffix or "") +
             f"\n\n【注意】本次只匹配以上第 {idx}/{len(chunks)} 段字幕；"
             "只输出能在本段字幕中找到对应画面的解说句，时间戳必须取自本段字幕；找不到对应画面的句子不要输出。"
         )
-        res = analyzer.match_narration_copy_to_script(
-            subtitle_content=chunk_input,
-            narration_copy=narration_copy,
-            **kwargs,
+        local_analyzer = SubtitleAnalyzerAdapter(
+            analyzer.api_key, analyzer.model, analyzer.base_url, analyzer.provider,
+            prompt_category=analyzer.prompt_category,
         )
-        if res.get("status") != "success":
-            continue
         try:
+            res = local_analyzer.match_narration_copy_to_script(
+                subtitle_content=chunk_input,
+                narration_copy=narration_copy,
+                **kwargs,
+            )
+            if res.get("status") != "success":
+                return []
             data = parse_and_fix_json(res.get("narration_script") or "")
             items = data.get("items") if isinstance(data, dict) else None
-            if isinstance(items, list):
-                all_items.extend(items)
+            return items if isinstance(items, list) else []
         except Exception as exc:
-            logger.warning(f"第 {idx} 段字幕匹配结果解析失败: {exc}")
+            logger.warning(f"第 {idx} 段字幕匹配失败: {exc}")
+            return []
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        chunk_results = list(pool.map(match_chunk, list(enumerate(chunks, start=1))))
+    all_items = []
+    for items in chunk_results:
+        all_items.extend(items or [])
     if not all_items:
         return None
     # 按解说句去重（保留首次出现），保持原顺序，后续由 normalize_script_item_order 处理

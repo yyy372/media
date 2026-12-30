@@ -1090,59 +1090,70 @@ def _build_ffmpeg_merge_command(
     audio_labels = []
     temp_files = []
 
-    if keep_original_audio and original_audio_volume > 0 and video_meta["has_audio"]:
-        label = f"a{len(audio_labels)}"
+    has_orig = bool(keep_original_audio and original_audio_volume > 0 and video_meta["has_audio"])
+    has_voice = bool(_has_existing_file(audio_path))
+    has_bgm = bool(_has_existing_file(bgm_path) and bgm_volume > 0)
+
+    if has_orig:
         audio_filters.append(
             f"[0:a]volume={original_audio_volume},atrim=0:{duration_arg},"
-            f"asetpts=PTS-STARTPTS[{label}]"
+            f"asetpts=PTS-STARTPTS[orig_raw]"
         )
-        audio_labels.append(f"[{label}]")
-
-    voice_label = ""
-    if _has_existing_file(audio_path):
+    if has_voice:
         voice_input_index = next_input_index
         next_input_index += 1
         input_args.extend(["-i", audio_path])
-        label = f"a{len(audio_labels)}"
         audio_filters.append(
             f"[{voice_input_index}:a]volume={voice_volume},atrim=0:{duration_arg},"
-            f"asetpts=PTS-STARTPTS[{label}]"
+            f"asetpts=PTS-STARTPTS[voice_raw]"
         )
-        audio_labels.append(f"[{label}]")
-        voice_label = f"[{label}]"
-
-    if _has_existing_file(bgm_path) and bgm_volume > 0:
+    if has_bgm:
         bgm_input_index = next_input_index
         next_input_index += 1
         input_args.extend(["-stream_loop", "-1", "-i", bgm_path])
         fade_start = max(0.0, duration - 3.0)
-        label = f"a{len(audio_labels)}"
-        bgm_raw = f"bgm_raw_{len(audio_labels)}"
         audio_filters.append(
             f"[{bgm_input_index}:a]volume={bgm_volume},atrim=0:{duration_arg},"
-            f"afade=t=out:st={_format_ffmpeg_float(fade_start)}:d=3,"
-            f"asetpts=PTS-STARTPTS[{bgm_raw}]"
+            f"afade=t=in:st=0:d=1.5,afade=t=out:st={_format_ffmpeg_float(fade_start)}:d=3,"
+            f"asetpts=PTS-STARTPTS[bgm_raw]"
         )
-        if voice_label and _ffmpeg_filter_available("sidechaincompress"):
-            # 解说出现时自动压低 BGM（侧链闪避），停顿时回升
-            voice_mix = f"voice_mix_{len(audio_labels)}"
-            voice_sc = f"voice_sc_{len(audio_labels)}"
-            # 把已加入的 voice 标签改为可分流标签
-            for idx, flt in enumerate(audio_filters):
-                if flt.endswith(voice_label):
-                    audio_filters[idx] = flt[:-len(voice_label)] + f"[{voice_mix}]"
-                    break
-            audio_labels = [f"[{voice_mix}]" if x == voice_label else x for x in audio_labels]
-            audio_filters.append(f"[{voice_mix}]asplit=2[{voice_mix}_mix][{voice_sc}]")
+
+    # 动态闪避：解说出现时用侧链自动压低原声与 BGM，停顿时自动回升（OST=1 无解说自然不压）
+    use_sidechain = bool(has_voice and _ffmpeg_filter_available("sidechaincompress") and (has_orig or has_bgm))
+    voice_mix_label = ""
+    if use_sidechain:
+        outs = ["voice_mix"]
+        if has_orig:
+            outs.append("voice_sc_orig")
+        if has_bgm:
+            outs.append("voice_sc_bgm")
+        audio_filters.append("[voice_raw]asplit=" + str(len(outs)) + "".join(f"[{o}]" for o in outs))
+        voice_mix_label = "[voice_mix]"
+        if has_orig:
             audio_filters.append(
-                f"[{bgm_raw}][{voice_sc}]sidechaincompress=threshold=0.03:ratio=8:"
-                f"attack=20:release=300:makeup=1[{label}]"
+                "[orig_raw][voice_sc_orig]sidechaincompress=threshold=0.03:ratio=6:"
+                "attack=20:release=300:makeup=1[orig_duck]"
             )
-            audio_labels = [f"[{voice_mix}_mix]" if x == f"[{voice_mix}]" else x for x in audio_labels]
-            audio_labels.append(f"[{label}]")
-        else:
-            audio_filters.append(f"[{bgm_raw}]anull[{label}]")
-            audio_labels.append(f"[{label}]")
+        if has_bgm:
+            audio_filters.append(
+                "[bgm_raw][voice_sc_bgm]sidechaincompress=threshold=0.03:ratio=8:"
+                "attack=20:release=300:makeup=1[bgm_duck]"
+            )
+    else:
+        if has_voice:
+            voice_mix_label = "[voice_raw]"
+        if has_orig:
+            audio_filters.append("[orig_raw]anull[orig_duck]")
+        if has_bgm:
+            audio_filters.append("[bgm_raw]anull[bgm_duck]")
+
+    audio_labels = []
+    if has_orig:
+        audio_labels.append("[orig_duck]")
+    if has_voice:
+        audio_labels.append(voice_mix_label)
+    if has_bgm:
+        audio_labels.append("[bgm_duck]")
 
     audio_tail = ""
     if audio_labels and _ffmpeg_filter_available("loudnorm"):

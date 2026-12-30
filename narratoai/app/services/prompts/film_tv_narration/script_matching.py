@@ -113,6 +113,7 @@ ${original_sound_ratio}%
 - picture：描述匹配画面中人物、动作、情绪、场景和关键道具。
 - narration：OST=0 时填写用户文案片段；OST=1 时填写“播放原片+_id”。
 - OST：解说片段填 0，原声片段填 1。
+- role：可选，默认 "main"；黄金前 3 秒高能前置/开场钩子填 "hook"（最多 1 段，放最前）；需要倒叙/插叙/名场面闪回的非顺叙片段填 "flashback"；其余顺叙片段填 "main"。仅 main 片段会按时间校验，hook/flashback 保留在脚本中的位置。
 
 ## 输出格式
 只输出严格 JSON：
@@ -126,7 +127,8 @@ ${original_sound_ratio}%
       "timestamp": "00:00:01,000-00:00:06,000",
       "picture": "主角站在走廊尽头，回头看向紧闭的房门",
       "narration": "他以为自己终于逃出了那间房，可真正的危险，其实才刚刚醒来。",
-      "OST": 0
+      "OST": 0,
+      "role": "hook"
     }
   ]
 }

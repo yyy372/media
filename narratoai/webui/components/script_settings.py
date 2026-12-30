@@ -32,8 +32,8 @@ from webui.tools.generate_short_summary import (
 )
 
 
-SCRIPT_TABLE_BASE_COLUMNS = ["_id", "video_id", "video_name", "timestamp", "picture", "narration", "OST"]
-SCRIPT_TABLE_TEXT_COLUMNS = {"video_name", "timestamp", "picture", "narration", "value"}
+SCRIPT_TABLE_BASE_COLUMNS = ["_id", "video_id", "video_name", "timestamp", "picture", "narration", "OST", "role"]
+SCRIPT_TABLE_TEXT_COLUMNS = {"video_name", "timestamp", "picture", "narration", "value", "role"}
 MODE_FILE = "file_selection"
 MODE_AUTO = "auto"
 MODE_SHORT = "short"
@@ -1376,6 +1376,11 @@ def render_video_script_editor(tr):
                     step=1,
                     format="%d",
                     width=52,
+                ),
+                "role": st.column_config.SelectboxColumn(
+                    "role",
+                    options=["main", "hook", "flashback"],
+                    width=90,
                 ),
             },
         )

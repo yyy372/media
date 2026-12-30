@@ -74,6 +74,7 @@ scene_index_max_scenes = 60
 scene_index_use_vision = true
 llm_chunked_enabled = true
 llm_chunk_max_chars = 12000
+llm_chunk_workers = 3
 
     # ===== 可选：Sonilo AI 配乐（BGM）/ AI 音效（SFX）=====
     # 配乐：在 WebUI 背景音乐来源中选择 "AI 生成配乐（Sonilo）" 即可启用（默认关闭，不影响现有 BGM 逻辑）。

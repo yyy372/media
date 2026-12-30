@@ -88,6 +88,7 @@ def plan_clip_window(
     next_start: Optional[float] = None,
     max_slowdown_ratio: float = 1.25,
     max_tts_speedup: float = 1.6,
+    breathing_pause: float = 0.18,
 ) -> Dict:
     """计算一个片段的安全裁剪窗口与音画适配策略。
 
@@ -124,13 +125,16 @@ def plan_clip_window(
     avail = max(0.25, hard_end - start)
 
     if tts_duration <= avail + 0.05:
+        # 画面还有余量时多留 0.18s 呼吸停顿（音轨末尾自然留白），避免连珠炮听感
+        pause = breathing_pause if avail >= tts_duration + breathing_pause + 0.08 else 0.0
+        clip_d = tts_duration + pause
         return {
-            "clip_duration": tts_duration,
-            "end": start + tts_duration,
+            "clip_duration": clip_d,
+            "end": start + clip_d,
             "video_speed": 1.0,
             "tts_speed": 1.0,
             "fit_tts": False,
-            "reason": "fits",
+            "reason": "fits_with_pause" if pause else "fits",
         }
 
     # 画面轻微减速（最多 1.25 倍时长）来覆盖配音，不越界

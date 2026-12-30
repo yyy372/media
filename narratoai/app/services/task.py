@@ -1,5 +1,6 @@
 import math
 import json
+import asyncio
 import os.path
 import re
 import traceback
@@ -188,6 +189,64 @@ def _create_programmatic_subtitle_file(
         original_subtitle_paths=original_subtitle_paths,
         video_origin_paths=_get_video_origin_paths(params),
     )
+
+
+def _shorten_and_regenerate_tts(task_id, params, tts_item, target_duration):
+    """当 TTS 超过画面可用时长太多时，用 LLM 精简文案并重新合成配音。"""
+    try:
+        text = str(tts_item.get("text") or "").strip()
+        old_dur = float(tts_item.get("duration") or 0.0)
+        if not text or old_dur <= 0 or target_duration <= 0:
+            return None
+        target_chars = max(8, int(len(text) * target_duration / old_dur * 0.92))
+        try:
+            from app.services.llm.providers import register_all_providers
+            register_all_providers()
+        except Exception:
+            pass
+        from app.services.llm.unified_service import UnifiedLLMService
+        provider = config.app.get("text_llm_provider", "openai").lower()
+        api_key = config.app.get(f"text_{provider}_api_key")
+        base_url = config.app.get(f"text_{provider}_base_url")
+        prompt = (
+            f"请把下面这句解说词精简到约 {target_chars} 个字以内，保留核心信息、人名和语气，"
+            "不要分点、不要解释，只返回精简后的句子：\n" + text
+        )
+        new_text = asyncio.run(UnifiedLLMService.generate_text(
+            prompt=prompt,
+            system_prompt="你是短视频解说文案编辑，擅长在不丢关键信息的前提下压缩句子。",
+            provider=provider,
+            temperature=0.2,
+            max_tokens=200,
+            api_key=api_key,
+            api_base=base_url,
+        ))
+        new_text = str(new_text or "").strip().strip('"“”')
+        if not new_text or len(new_text) >= len(text):
+            return None
+        audio_file = path.join(utils.task_dir(task_id), f"audio_short_{tts_item.get('_id')}.mp3")
+        sm_obj = voice.tts(
+            text=new_text,
+            voice_name=params.voice_name,
+            voice_rate=params.voice_rate,
+            voice_pitch=params.voice_pitch,
+            voice_file=audio_file,
+            tts_engine=params.tts_engine,
+        )
+        if sm_obj is None or not path.exists(audio_file):
+            return None
+        new_dur = voice.get_audio_duration_from_file(audio_file)
+        if new_dur <= 0:
+            return None
+        tts_item["audio_file"] = audio_file
+        tts_item["subtitle_file"] = ""
+        tts_item["text"] = new_text
+        tts_item["duration"] = new_dur
+        logger.info(f"✂️ 片段 {tts_item.get('_id')} 文案精简 {len(text)}->{len(new_text)} 字，重配 TTS {old_dur:.2f}->{new_dur:.2f}s")
+        return new_dur
+    except Exception as e:
+        logger.warning(f"LLM 精简配音文案失败，将按原音频适配: {e}")
+        return None
 
 
 def _build_mask_intervals(list_script, params):
@@ -493,6 +552,7 @@ def start_subclip(task_id: str, params: VideoClipParams, subclip_path_videos: di
         tts_results=tts_results,
         video_aspect=getattr(params, "video_aspect", None),
         target_fps=30.0,
+        tts_shorten_fn=lambda item, dur, _tid=task_id, _p=params: _shorten_and_regenerate_tts(_tid, _p, item, dur),
     )
 
     # 更新 list_script 中的时间戳和路径信息
@@ -802,6 +862,7 @@ def start_subclip_unified(task_id: str, params: VideoClipParams):
         tts_results=tts_results,
         video_aspect=getattr(params, "video_aspect", None),
         target_fps=30.0,
+        tts_shorten_fn=lambda item, dur, _tid=task_id, _p=params: _shorten_and_regenerate_tts(_tid, _p, item, dur),
     )
 
     # 更新 list_script 中的时间戳和路径信息

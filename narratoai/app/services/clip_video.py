@@ -895,11 +895,22 @@ def _build_ffmpeg_command_with_audio_control(
         cmd.extend(["-an"])  # -an 表示不包含音频流
         logger.debug("OST=0: 移除音频流")
     else:
-        # OST=1,2: 保持原声（OST=2 自动压低原声音量，给解说让位）
+        # OST=1,2: 保持原声（OST=2 压低原声；片段边界加淡入淡出防爆音）
         cmd.extend(["-c:a", encoder_config["audio_codec"]])
         cmd.extend(["-ar", "44100", "-ac", "2"])
+        af_parts = []
         if audio_volume is not None and abs(float(audio_volume) - 1.0) > 0.005:
-            cmd.extend(["-af", f"volume={float(audio_volume):.3f}"])
+            af_parts.append(f"volume={float(audio_volume):.3f}")
+        try:
+            dur_s = max(0.05, _ffmpeg_time_to_seconds(end_time) - _ffmpeg_time_to_seconds(start_time))
+            fade = min(0.05, dur_s / 4.0)
+            if fade > 0.005:
+                af_parts.append(f"afade=t=in:st=0:d={fade:.3f}")
+                af_parts.append(f"afade=t=out:st={max(0.0, dur_s - fade):.3f}:d={fade:.3f}")
+        except Exception:
+            pass
+        if af_parts:
+            cmd.extend(["-af", ",".join(af_parts)])
         logger.debug("OST=1/2: 保持原声")
 
     # 像素格式
@@ -943,6 +954,7 @@ def clip_video_unified(
         video_origin_paths: Optional[List[str]] = None,
         video_aspect=None,
         target_fps: float = 30.0,
+        tts_shorten_fn=None,
 ) -> Dict[str, str]:
     """
     基于OST类型的统一视频裁剪策略 - 消除双重裁剪问题
@@ -1080,6 +1092,28 @@ def clip_video_unified(
                 scene_cuts=scene_cuts,
                 next_start=next_start,
             )
+            # 配音超过画面可用时长太多（需要 >1.55x 加速）时，先尝试用 LLM 精简文案并重配 TTS
+            if (
+                plan.get("fit_tts")
+                and tts_item
+                and tts_shorten_fn
+                and float(plan.get("tts_speed") or 1.0) >= 1.55
+            ):
+                try:
+                    new_dur = tts_shorten_fn(tts_item, float(plan["clip_duration"]))
+                    if new_dur and new_dur > 0 and new_dur < (tts_dur or 1e9):
+                        tts_dur = float(new_dur)
+                        plan = plan_clip_window(
+                            start=start_s,
+                            script_end=script_end_s,
+                            tts_duration=tts_dur,
+                            ost=ost,
+                            video_duration=video_dur,
+                            scene_cuts=scene_cuts,
+                            next_start=next_start,
+                        )
+                except Exception as e:
+                    logger.warning(f"片段 {_id} LLM 精简配音失败，继续按原音频适配: {e}")
             clip_dur = max(0.1, float(plan["clip_duration"]))
             logger.info(
                 f"🧭 片段 ID:{_id} 适配方案: {plan['reason']} | 原计划 "
@@ -1105,7 +1139,7 @@ def clip_video_unified(
             output_filename = f"{prefix}_{_safe_output_id(_id)}_vid_{safe_start}@{safe_end}.mp4"
             output_path = os.path.join(output_dir, output_filename)
 
-            audio_volume = 0.35 if ost == 2 else None
+            audio_volume = 0.5 if ost == 2 else None
             cache_key = _clip_cache_key(
                 source_video_path, start_s, clip_dur, ost,
                 plan["video_speed"], audio_volume, encoder_config,
