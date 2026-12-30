@@ -34,7 +34,7 @@ from app.services.llm.migration_adapter import SubtitleAnalyzerAdapter
 import re
 
 
-PUBLIC_SCRIPT_FIELDS = ["_id", "video_id", "video_name", "timestamp", "picture", "narration", "OST"]
+PUBLIC_SCRIPT_FIELDS = ["_id", "video_id", "video_name", "timestamp", "picture", "narration", "OST", "role"]
 SHORT_DRAMA_PROMPT_CATEGORY = "short_drama_narration"
 FILM_TV_PROMPT_CATEGORY = "film_tv_narration"
 SHORT_DRAMA_SEARCH_KEYWORDS = "短剧 剧情 介绍 人物 结局"
@@ -82,6 +82,43 @@ def _build_combined_subtitle_content(subtitle_paths, video_paths=None):
 
 def _normalize_narration_items_video_sources(items, video_paths):
     return normalize_script_video_sources(items, _normalize_paths(video_paths))
+
+
+def _prepare_subtitle_with_exclusions(subtitle_content, video_paths, analyzer=None):
+    """检测片头曲/片尾曲/歌词/广告区间，并从送给 LLM 的字幕中剔除这些区间。
+
+    返回 (带排除说明的字幕文本, 剔除后的纯字幕文本, 区间列表)。
+    """
+    from app.services import op_detector
+
+    video_paths = _normalize_paths(video_paths)
+    video_path = video_paths[0] if video_paths else None
+    llm_fn = getattr(analyzer, "detect_non_story_ranges", None) if analyzer else None
+    try:
+        ranges = op_detector.detect_non_story_ranges(
+            subtitle_content,
+            video_path=video_path,
+            llm_json_fn=llm_fn,
+        )
+    except Exception as exc:
+        logger.warning(f"片头曲/非剧情区间检测失败（忽略）: {exc}")
+        ranges = []
+    cleaned = op_detector.strip_subtitle_ranges(subtitle_content, ranges)
+    note = op_detector.format_ranges_note(ranges)
+    final = f"{note}\n\n{cleaned}" if note else cleaned
+    try:
+        st.session_state["op_exclude_ranges"] = ranges
+    except Exception:
+        pass
+    if ranges:
+        logger.info(
+            "已识别并排除非剧情区间: "
+            + ", ".join(
+                f"{op_detector.fmt_clock(r['start'])}-{op_detector.fmt_clock(r['end'])} {r.get('type')}"
+                for r in ranges
+            )
+        )
+    return final, cleaned, ranges, note
 
 
 def _strip_planner_only_fields(items):
@@ -508,13 +545,34 @@ def generate_short_drama_narration_copy(
         st.error(tr("Subtitle file is empty or unreadable"))
         return None
 
+    text_provider = config.app.get('text_llm_provider', 'gemini').lower()
+    text_api_key = config.app.get(f'text_{text_provider}_api_key')
+    text_model = config.app.get(f'text_{text_provider}_model_name')
+    text_base_url = config.app.get(f'text_{text_provider}_base_url')
+
+    try:
+        analyzer = SubtitleAnalyzerAdapter(
+            text_api_key,
+            text_model,
+            text_base_url,
+            text_provider,
+            prompt_category=prompt_category,
+        )
+    except Exception as exc:
+        logger.warning(f"初始化 LLM 适配器失败: {exc}")
+        analyzer = None
+
+    subtitle_for_llm, _cleaned_subtitle, _exclude_ranges, _exclude_note = _prepare_subtitle_with_exclusions(
+        subtitle_content, selected_video_paths, analyzer
+    )
+
     analysis_text = str(plot_analysis or "").strip()
     if not analysis_text:
         analysis_text = analyze_short_drama_plot(
             subtitle_paths,
             temperature,
             tr,
-            subtitle_content=subtitle_content,
+            subtitle_content=subtitle_for_llm,
             short_name=video_theme,
             enable_web_search=enable_web_search,
             video_paths=selected_video_paths,
@@ -526,21 +584,11 @@ def generate_short_drama_narration_copy(
         if not analysis_text:
             return None
 
-    text_provider = config.app.get('text_llm_provider', 'gemini').lower()
-    text_api_key = config.app.get(f'text_{text_provider}_api_key')
-    text_model = config.app.get(f'text_{text_provider}_model_name')
-    text_base_url = config.app.get(f'text_{text_provider}_base_url')
-
     try:
         logger.info("使用新的LLM服务架构生成可审核解说文案")
-        analyzer = SubtitleAnalyzerAdapter(
-            text_api_key,
-            text_model,
-            text_base_url,
-            text_provider,
-            prompt_category=prompt_category,
-        )
-        condensed_subtitle = _condense_subtitle_content(subtitle_content, prompt_category, temperature)
+        if analyzer is None:
+            raise RuntimeError("LLM 适配器不可用")
+        condensed_subtitle = _condense_subtitle_content(subtitle_for_llm, prompt_category, temperature)
         narration_result = analyzer.generate_narration_copy(
             short_name=video_theme,
             plot_analysis=analysis_text,
@@ -555,7 +603,7 @@ def generate_short_drama_narration_copy(
         narration_result = generate_narration_copy_legacy(
             short_name=video_theme,
             plot_analysis=analysis_text,
-            subtitle_content=subtitle_content,
+            subtitle_content=subtitle_for_llm,
             api_key=text_api_key,
             model=text_model,
             base_url=text_base_url,
@@ -762,15 +810,6 @@ def generate_script_short_sunmmary(
                 st.error(tr("Subtitle file is empty or unreadable"))
                 return
 
-            scene_suffix = _build_scene_context(selected_video_paths, tr)
-            condensed_core = _condense_subtitle_content(subtitle_content, prompt_category, temperature)
-            subtitle_content_for_llm = condensed_core + scene_suffix if scene_suffix else condensed_core
-
-            narration_copy = str(narration_copy or "").strip()
-            if not narration_copy:
-                st.error(tr("Please generate and review narration copy first"))
-                return
-
             analyzer = SubtitleAnalyzerAdapter(
                 text_api_key,
                 text_model,
@@ -778,6 +817,21 @@ def generate_script_short_sunmmary(
                 text_provider,
                 prompt_category=prompt_category,
             )
+
+            subtitle_for_llm, _cleaned_subtitle, exclude_ranges, exclude_note = _prepare_subtitle_with_exclusions(
+                subtitle_content, selected_video_paths, analyzer
+            )
+            scene_suffix = _build_scene_context(selected_video_paths, tr)
+            if exclude_note:
+                scene_suffix = f"{exclude_note}\n\n{scene_suffix}" if scene_suffix else exclude_note
+            condensed_core = _condense_subtitle_content(subtitle_for_llm, prompt_category, temperature)
+            subtitle_content_for_llm = condensed_core + scene_suffix if scene_suffix else condensed_core
+
+            narration_copy = str(narration_copy or "").strip()
+            if not narration_copy:
+                st.error(tr("Please generate and review narration copy first"))
+                return
+
             if plot_analysis and str(plot_analysis).strip():
                 logger.info("使用用户编辑后的剧情理解结果匹配剪辑脚本")
                 analysis_result = {
@@ -832,10 +886,10 @@ def generate_script_short_sunmmary(
                     stream_text.info(tr("Waiting for model stream..."))
                     _chunk_max = int(config.app.get("llm_chunk_max_chars", 12000) or 12000)
                     narration_result = None
-                    if config.app.get("llm_chunked_enabled", True) and len(subtitle_content) > _chunk_max:
+                    if config.app.get("llm_chunked_enabled", True) and len(_cleaned_subtitle) > _chunk_max:
                         narration_result = _match_script_chunked(
                             analyzer,
-                            subtitle_content,
+                            _cleaned_subtitle,
                             narration_copy,
                             scene_suffix,
                             _chunk_max,
@@ -914,6 +968,22 @@ def generate_script_short_sunmmary(
                 narration_dict['items'],
                 selected_video_paths,
             )
+            if exclude_ranges:
+                from app.services import op_detector as _op_detector
+                narration_items, _op_removed = _op_detector.filter_script_items(narration_items, exclude_ranges)
+                if _op_removed:
+                    logger.info(f"已排除 {len(_op_removed)} 个落在片头曲/非剧情区间的片段")
+                    try:
+                        st.warning(
+                            f"已自动排除 {len(_op_removed)} 个落在片头曲/非剧情区间（"
+                            + "、".join(
+                                f"{_op_detector.fmt_clock(r['start'])}-{_op_detector.fmt_clock(r['end'])}"
+                                for r in exclude_ranges
+                            )
+                            + "）的片段"
+                        )
+                    except Exception:
+                        pass
             narration_items, order_stats = normalize_script_item_order(narration_items)
             if order_stats.get("reordered") or order_stats.get("dropped") or order_stats.get("trimmed"):
                 logger.info(
@@ -948,3 +1018,227 @@ def generate_script_short_sunmmary(
         progress_bar.empty()
         status_text.empty()
         stream_text.empty()
+
+
+def _save_segmented_script(items, part_index):
+    script_dir = utils.script_dir()
+    os.makedirs(script_dir, exist_ok=True)
+    timestamp = time.strftime("%Y-%m%d-%H%M%S")
+    save_path = os.path.join(script_dir, f"{timestamp}_part{part_index}.json")
+    with open(save_path, "w", encoding="utf-8") as file:
+        json.dump(items, file, ensure_ascii=False, indent=4)
+    return save_path
+
+
+def generate_segmented_scripts(
+    params,
+    subtitle_path,
+    video_theme,
+    temperature,
+    tr=lambda key: key,
+    plot_analysis=None,
+    subtitle_content=None,
+    video_paths=None,
+    narration_language: str = "简体中文（中国）",
+    drama_genre: str = "逆袭/复仇",
+    original_sound_ratio: int = 30,
+    prompt_category: str = SHORT_DRAMA_PROMPT_CATEGORY,
+    part_count: int = 0,
+):
+    """按剧情架构把整集拆成多段，每段独立生成解说文案 + 剪辑脚本（分别保存为单独脚本文件）。"""
+    from app.services import op_detector
+    from app.services import story_segmenter
+
+    progress_bar = st.empty()
+    status_text = st.empty()
+
+    def update_progress(progress: float, message: str = ""):
+        try:
+            progress_bar.progress(min(100.0, max(0.0, float(progress))))
+            status_text.text(_format_progress_status(progress, message, tr))
+        except Exception:
+            pass
+
+    try:
+        selected_video_paths = _normalize_paths(
+            video_paths
+            or getattr(params, "video_origin_paths", [])
+            or getattr(params, "video_origin_path", "")
+        )
+        if not selected_video_paths:
+            st.error(tr("Please select video file first"))
+            return []
+
+        subtitle_paths = _normalize_paths(subtitle_path)
+        if not subtitle_paths or any(not os.path.exists(p) for p in subtitle_paths):
+            st.error(tr("Subtitle file does not exist"))
+            return []
+
+        update_progress(5, "读取字幕…")
+        subtitle_content = str(subtitle_content or "").strip() or _build_combined_subtitle_content(
+            subtitle_paths, selected_video_paths
+        )
+        if not subtitle_content:
+            st.error(tr("Subtitle file is empty or unreadable"))
+            return []
+
+        text_provider = config.app.get("text_llm_provider", "gemini").lower()
+        text_api_key = config.app.get(f"text_{text_provider}_api_key")
+        text_model = config.app.get(f"text_{text_provider}_model_name")
+        text_base_url = config.app.get(f"text_{text_provider}_base_url")
+        analyzer = SubtitleAnalyzerAdapter(
+            text_api_key, text_model, text_base_url, text_provider, prompt_category=prompt_category
+        )
+
+        update_progress(10, "检测片头曲/非剧情区间…")
+        subtitle_for_llm, cleaned_subtitle, exclude_ranges, exclude_note = _prepare_subtitle_with_exclusions(
+            subtitle_content, selected_video_paths, analyzer
+        )
+
+        analysis_text = str(plot_analysis or "").strip()
+        if not analysis_text:
+            update_progress(15, "分析整集剧情…")
+            analysis_text = analyze_short_drama_plot(
+                subtitle_paths, temperature, tr,
+                subtitle_content=subtitle_for_llm,
+                short_name=video_theme,
+                video_paths=selected_video_paths,
+                prompt_category=prompt_category,
+            )
+            if not analysis_text:
+                return []
+
+        update_progress(22, "按剧情架构拆分段落…")
+        try:
+            video_duration = op_detector.probe_duration(selected_video_paths[0])
+        except Exception:
+            video_duration = 0.0
+        parts = story_segmenter.split_story_arcs(
+            cleaned_subtitle,
+            llm_json_fn=analyzer.split_story_arcs,
+            part_count=int(part_count or 0),
+            video_duration=video_duration,
+        )
+        if not parts:
+            st.error("剧情分段失败：未能从字幕中切分出有效段落")
+            return []
+
+        results = []
+        total_parts = len(parts)
+        for idx, part in enumerate(parts, 1):
+            part_start = float(part.get("start", 0))
+            part_end = float(part.get("end", 0))
+            part_dur = max(1.0, part_end - part_start)
+            part_minutes = part_dur / 60.0
+            words = int(round(part_minutes * 60 * (1 - max(0, min(90, int(original_sound_ratio))) / 100.0) * 5))
+            words = max(120, min(3000, words))
+            update_progress(
+                25 + 65.0 * (idx - 1) / max(1, total_parts),
+                f"第 {idx}/{total_parts} 段《{part.get('title', '')}》生成文案与脚本…",
+            )
+            part_subtitle = story_segmenter.slice_subtitle_content(cleaned_subtitle, part_start, part_end)
+            if not part_subtitle.strip():
+                logger.warning(f"第 {idx} 段字幕为空，跳过")
+                continue
+            part_subtitle_for_llm = (
+                f"{exclude_note}\n\n{part_subtitle}" if exclude_note else part_subtitle
+            )
+            part_plot = analysis_text + "\n\n" + story_segmenter.format_part_header(part)
+            part_plot += "\n\n注意：只围绕本段剧情生成解说文案和剪辑脚本，时间戳必须落在本段范围内，不要涉及本段之外的剧情。"
+
+            copy_res = analyzer.generate_narration_copy(
+                short_name=video_theme,
+                plot_analysis=part_plot,
+                subtitle_content=part_subtitle_for_llm,
+                temperature=temperature,
+                narration_language=narration_language,
+                drama_genre=drama_genre,
+                narration_word_count=words,
+            )
+            if copy_res.get("status") != "success" or not str(copy_res.get("narration_copy", "")).strip():
+                logger.warning(f"第 {idx} 段文案生成失败: {copy_res.get('message')}")
+                continue
+            part_copy = str(copy_res["narration_copy"]).strip()
+
+            try:
+                match_kwargs = dict(
+                    short_name=video_theme,
+                    plot_analysis=part_plot,
+                    temperature=temperature,
+                    narration_language=narration_language,
+                    drama_genre=drama_genre,
+                    original_sound_ratio=original_sound_ratio,
+                )
+                _chunk_max = int(config.app.get("llm_chunk_max_chars", 12000) or 12000)
+                match_res = None
+                if config.app.get("llm_chunked_enabled", True) and len(part_subtitle_for_llm) > _chunk_max:
+                    match_res = _match_script_chunked(
+                        analyzer, part_subtitle, part_copy, "", _chunk_max, **match_kwargs
+                    )
+                if not match_res:
+                    match_res = analyzer.match_narration_copy_to_script(
+                        subtitle_content=part_subtitle_for_llm,
+                        narration_copy=part_copy,
+                        **match_kwargs,
+                    )
+            except Exception as exc:
+                logger.warning(f"第 {idx} 段匹配脚本失败: {exc}")
+                continue
+            if match_res.get("status") != "success":
+                logger.warning(f"第 {idx} 段匹配失败: {match_res.get('message')}")
+                continue
+            data = parse_and_fix_json(match_res.get("narration_script") or "")
+            items = data.get("items") if isinstance(data, dict) else None
+            if not isinstance(items, list) or not items:
+                continue
+            items = _normalize_narration_items_video_sources(items, selected_video_paths)
+            if exclude_ranges:
+                items, _ = op_detector.filter_script_items(items, exclude_ranges)
+            # 限制在本段范围内（LLM 偶尔越界）
+            bounded = []
+            for it in items:
+                rng = op_detector._parse_ts_range(it.get("timestamp", ""))
+                if rng:
+                    s, e = rng
+                    s = max(part_start, s)
+                    e = min(part_end, e)
+                    if e - s < 0.8:
+                        continue
+                    it["timestamp"] = f"{op_detector.fmt_clock(s)}-{op_detector.fmt_clock(e)}"
+                bounded.append(it)
+            items = bounded
+            if not items:
+                continue
+            items, _stats = normalize_script_item_order(items)
+            items = _strip_planner_only_fields(items)
+            script_path = _save_segmented_script(items, idx)
+            results.append({
+                "part": idx,
+                "title": part.get("title") or f"第{idx}段",
+                "start": part_start,
+                "end": part_end,
+                "summary": part.get("summary") or "",
+                "narration_copy": part_copy,
+                "script_path": script_path,
+                "items": items,
+                "word_count": words,
+            })
+
+        if results:
+            st.session_state["segmented_scripts"] = results
+            update_progress(100, "剧情分段脚本生成完成")
+            st.success(f"已按剧情架构生成 {len(results)} 段解说脚本，可逐段或一键批量生成视频")
+        else:
+            st.error("剧情分段脚本全部生成失败，请查看日志")
+        return results
+    except Exception as err:
+        st.error(f"{tr('Generation error')}: {str(err)}")
+        logger.exception(f"分段生成脚本时发生错误\n{traceback.format_exc()}")
+        return []
+    finally:
+        time.sleep(1.5)
+        try:
+            progress_bar.empty()
+            status_text.empty()
+        except Exception:
+            pass

@@ -459,6 +459,27 @@ class SubtitleAnalyzerAdapter:
                 "temperature": temperature,
             }
     
+    def detect_non_story_ranges(self, subtitle_content: str) -> str:
+        """用文本 LLM 识别片头曲/片尾曲/歌词/广告等非剧情区间，返回原始 JSON 文本。"""
+        from app.services.op_detector import _OP_DETECT_PROMPT, _build_scan_text, parse_srt_blocks
+
+        blocks = parse_srt_blocks(subtitle_content or "")
+        scan_text = _build_scan_text(blocks)
+        prompt = _OP_DETECT_PROMPT.replace("{subtitle}", scan_text)
+        return self._generate_json_text(
+            prompt, "你是严谨的影视剪辑助理，只输出JSON。", 0.0
+        )
+
+    def split_story_arcs(self, subtitle_content: str, part_count: int = 0) -> str:
+        """用文本 LLM 按剧情架构把整集拆成多个故事段落，返回原始 JSON 文本。"""
+        from app.services.story_segmenter import SPLIT_PROMPT, _slice_text_for_llm
+
+        part_hint = f"{int(part_count)}" if part_count and part_count > 0 else "3-5"
+        prompt = SPLIT_PROMPT.replace("{part_hint}", part_hint).replace(
+            "{subtitle}", _slice_text_for_llm(subtitle_content)
+        )
+        return self._generate_json_text(prompt, "你是影视解说策划，只输出JSON。", 0.2)
+
     def analyze_subtitle(self, subtitle_content: str) -> Dict[str, Any]:
         """
         分析字幕内容 - 兼容原有接口

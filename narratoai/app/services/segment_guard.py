@@ -77,6 +77,16 @@ def _next_scene_cut(scene_cuts: List[float], start: float, min_len: float = 0.35
     return None
 
 
+def _next_cut_within(scene_cuts: List[float], after: float, limit: float) -> Optional[float]:
+    """返回 (after, limit] 区间内最近的镜头切点，用于避免把完整镜头从中间剪断。"""
+    if limit <= after:
+        return None
+    for c in scene_cuts:
+        if after + 0.02 < c <= limit + 1e-6:
+            return float(c)
+    return None
+
+
 def plan_clip_window(
     *,
     start: float,
@@ -89,6 +99,8 @@ def plan_clip_window(
     max_slowdown_ratio: float = 1.25,
     max_tts_speedup: float = 1.6,
     breathing_pause: float = 0.18,
+    bridge_max_gap: float = 6.0,
+    cut_snap_tolerance: float = 1.5,
 ) -> Dict:
     """计算一个片段的安全裁剪窗口与音画适配策略。
 
@@ -124,17 +136,42 @@ def plan_clip_window(
     hard_end = min(hard_limits)
     avail = max(0.25, hard_end - start)
 
+    # 脚本自然终点（不超过下一段起点/视频结尾）：用于补齐相邻片段之间的空洞
+    next_limit = (
+        float(next_start)
+        if (next_start is not None and next_start > start + 0.25)
+        else video_duration
+    )
+    natural_end = min(max(start + 0.1, float(script_end)), next_limit, video_duration)
+
     if tts_duration <= avail + 0.05:
         # 画面还有余量时多留 0.18s 呼吸停顿（音轨末尾自然留白），避免连珠炮听感
         pause = breathing_pause if avail >= tts_duration + breathing_pause + 0.08 else 0.0
-        clip_d = tts_duration + pause
+        desired = tts_duration + pause
+        target = desired
+        fill_limit = min(natural_end, hard_end)
+        fill_dur = max(0.1, fill_limit - start)
+        # 1) 相邻片段之间是连续剧情时，补到脚本终点/下一段起点，避免中间被挖掉一截；
+        # 2) 否则靠近镜头切点时吸附到切点，避免把完整镜头从中间剪断。
+        if fill_dur > desired + 0.02 and (fill_dur - desired) <= bridge_max_gap:
+            target = fill_dur
+        else:
+            snap = _next_cut_within(scene_cuts, start + desired, min(hard_end, start + desired + cut_snap_tolerance))
+            if snap is not None and (snap - start) > target:
+                target = snap - start
+        target = min(max(0.1, target), avail)
+        extended = target > desired + 0.02
+        if extended:
+            reason = f"fits_extend+{target - desired:.2f}s"
+        else:
+            reason = "fits_with_pause" if pause else "fits"
         return {
-            "clip_duration": clip_d,
-            "end": start + clip_d,
+            "clip_duration": target,
+            "end": start + target,
             "video_speed": 1.0,
             "tts_speed": 1.0,
             "fit_tts": False,
-            "reason": "fits_with_pause" if pause else "fits",
+            "reason": reason,
         }
 
     # 画面轻微减速（最多 1.25 倍时长）来覆盖配音，不越界

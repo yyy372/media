@@ -372,6 +372,89 @@ def render_generate_button():
         generate_video_dialog()
 
 
+def render_segmented_generate_button():
+    """按剧情架构分段生成的脚本，一键依次批量生成多段视频。"""
+    seg_results = st.session_state.get("segmented_scripts") or []
+    if not seg_results:
+        return
+    if not st.button(f"🎬 批量生成 {len(seg_results)} 段视频（按剧情分段）", use_container_width=True):
+        return
+
+    from app.services import task as tm
+    from app.services import state as sm
+    import threading
+    import time
+    import uuid
+
+    config.save_config()
+    if not st.session_state.get('video_origin_path'):
+        st.error(tr("Video file cannot be empty"))
+        return
+
+    script_params = script_settings.get_script_params()
+    video_params = video_settings.get_video_params()
+    audio_params = audio_settings.get_audio_params()
+    subtitle_params = subtitle_settings.get_subtitle_params()
+    all_params = {**script_params, **video_params, **audio_params, **subtitle_params}
+    params = VideoClipParams(**all_params)
+
+    @st.dialog("批量生成分段视频", width="large")
+    def dialog():
+        progress_bar = st.progress(0)
+        status_placeholder = st.empty()
+        shared = {"idx": 0, "task_id": "", "error": "", "done": False, "videos": []}
+
+        def worker():
+            for idx, seg in enumerate(seg_results, 1):
+                shared["idx"] = idx
+                try:
+                    part_params = params.model_copy(deep=True)
+                    part_params.video_clip_json_path = seg["script_path"]
+                    part_params.video_clip_json = seg.get("items") or []
+                    tid = f"{uuid.uuid4()}-p{seg['part']}"
+                    shared["task_id"] = tid
+                    res = tm.start_subclip_unified(tid, part_params)
+                    task = sm.state.get_task(tid) or {}
+                    vids = task.get("videos") or (res or {}).get("videos") or []
+                    shared["videos"].extend([v for v in vids if v])
+                except Exception as exc:
+                    logger.error(f"第{idx}段生成失败: {exc}")
+                    shared["error"] = f"第{idx}段生成失败: {exc}"
+            shared["done"] = True
+
+        threading.Thread(target=worker, daemon=True).start()
+        while not shared["done"]:
+            idx = shared["idx"] or 1
+            tid = shared["task_id"]
+            task = sm.state.get_task(tid) if tid else None
+            part_prog = 0
+            msg = ""
+            if task:
+                try:
+                    part_prog = max(0, min(100, int(task.get("progress", 0) or 0)))
+                except (TypeError, ValueError):
+                    part_prog = 0
+                msg = task.get("message") or ""
+            overall = ((idx - 1) + part_prog / 100.0) / max(1, len(seg_results))
+            progress_bar.progress(min(0.99, max(0.0, overall)))
+            status_placeholder.markdown(
+                f"第 {idx}/{len(seg_results)} 段：{msg or '处理中…'}"
+            )
+            time.sleep(0.8)
+
+        progress_bar.progress(1.0)
+        if shared["error"]:
+            st.warning(shared["error"])
+        if shared["videos"]:
+            for url in shared["videos"]:
+                st.video(url)
+            st.success(f"已完成 {len(shared['videos'])} 段视频")
+        else:
+            st.error("没有产出视频，请查看日志")
+
+    dialog()
+
+
 def get_voice_name_for_tts_engine(tts_engine: str) -> str:
     """根据TTS引擎获取用户选择的音色"""
     if tts_engine == 'edge_tts':
@@ -713,6 +796,7 @@ def main():
 
     # 放到最后渲染生成按钮和处理逻辑
     render_generate_button()
+    render_segmented_generate_button()
     render_export_jianying_button()
 
 

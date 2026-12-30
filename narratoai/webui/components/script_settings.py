@@ -28,6 +28,7 @@ from webui.tools.generate_short_summary import (
     SHORT_DRAMA_SEARCH_KEYWORDS,
     analyze_short_drama_plot,
     generate_script_short_sunmmary,
+    generate_segmented_scripts,
     generate_short_drama_narration_copy,
 )
 
@@ -2063,6 +2064,45 @@ def render_script_buttons(tr, params):
                     )
                 )
 
+        segmented_enabled_key = _summary_state_key(summary_config, "segmented_enabled")
+        segmented_parts_key = _summary_state_key(summary_config, "segmented_parts")
+        if segmented_enabled_key not in st.session_state:
+            st.session_state[segmented_enabled_key] = bool(saved_ui.get(segmented_enabled_key, False))
+        if segmented_parts_key not in st.session_state:
+            try:
+                st.session_state[segmented_parts_key] = max(0, min(8, int(saved_ui.get(segmented_parts_key, 0) or 0)))
+            except (TypeError, ValueError):
+                st.session_state[segmented_parts_key] = 0
+        seg_cols = st.columns([1.5, 0.8, 1.7], vertical_alignment="bottom")
+        with seg_cols[0]:
+            st.checkbox(
+                "按剧情架构分段生成（每段独立成片）",
+                key=segmented_enabled_key,
+                help="先用 LLM 按剧情架构把整集拆成多段，每段单独生成解说文案+剪辑脚本，避免跨段剪辑造成断裂感",
+            )
+        with seg_cols[1]:
+            st.number_input(
+                "分段数（0=自动）",
+                min_value=0,
+                max_value=8,
+                step=1,
+                key=segmented_parts_key,
+            )
+        with seg_cols[2]:
+            _op_ranges = st.session_state.get("op_exclude_ranges") or []
+            if _op_ranges:
+                try:
+                    from app.services import op_detector as _opd
+                    st.caption(
+                        "已检测到非剧情区间（会自动排除）："
+                        + "、".join(
+                            f"{_opd.fmt_clock(r['start'])[3:8]}-{_opd.fmt_clock(r['end'])[3:8]}"
+                            for r in _op_ranges
+                        )
+                    )
+                except Exception:
+                    pass
+
         ui_state.save_ui_state({
             type_option_key: st.session_state.get(type_option_key, summary_config["default_type"]),
             custom_type_key: str(st.session_state.get(custom_type_key, "") or ""),
@@ -2073,6 +2113,8 @@ def render_script_buttons(tr, params):
             ),
             language_option_key: st.session_state.get(language_option_key, "zh-CN"),
             custom_language_key: str(st.session_state.get(custom_language_key, "") or ""),
+            segmented_enabled_key: bool(st.session_state.get(segmented_enabled_key, False)),
+            segmented_parts_key: int(st.session_state.get(segmented_parts_key, 0) or 0),
         })
 
         action_cols = st.columns([1, 1], vertical_alignment="bottom")
@@ -2176,25 +2218,44 @@ def render_script_buttons(tr, params):
                 st.success(tr("Narration copy generated successfully"))
 
         if action_clicked:
-            generate_script_short_sunmmary(
-                params,
-                subtitle_paths,
-                video_theme,
-                temperature,
-                tr,
-                plot_analysis=plot_analysis,
-                subtitle_content=st.session_state.get('subtitle_content', ''),
-                enable_web_search=web_search_enabled,
-                video_paths=_selected_video_paths(),
-                narration_language=narration_language,
-                narration_copy=st.session_state.get(narration_copy_key, ''),
-                drama_genre=drama_genre,
-                original_sound_ratio=original_sound_ratio,
-                prompt_category=summary_config["prompt_category"],
-                search_keywords=summary_config["search_keywords"],
-                empty_title_message_key=summary_config["empty_title_message_key"],
-                web_search_context_description=summary_config["web_search_context_description"],
-            )
+            _seg_enabled_key = _summary_state_key(summary_config, "segmented_enabled")
+            _seg_parts_key = _summary_state_key(summary_config, "segmented_parts")
+            if st.session_state.get(_seg_enabled_key, False):
+                generate_segmented_scripts(
+                    params,
+                    subtitle_paths,
+                    video_theme,
+                    temperature,
+                    tr,
+                    plot_analysis=plot_analysis,
+                    subtitle_content=st.session_state.get('subtitle_content', ''),
+                    video_paths=_selected_video_paths(),
+                    narration_language=narration_language,
+                    drama_genre=drama_genre,
+                    original_sound_ratio=original_sound_ratio,
+                    prompt_category=summary_config["prompt_category"],
+                    part_count=int(st.session_state.get(_seg_parts_key, 0) or 0),
+                )
+            else:
+                generate_script_short_sunmmary(
+                    params,
+                    subtitle_paths,
+                    video_theme,
+                    temperature,
+                    tr,
+                    plot_analysis=plot_analysis,
+                    subtitle_content=st.session_state.get('subtitle_content', ''),
+                    enable_web_search=web_search_enabled,
+                    video_paths=_selected_video_paths(),
+                    narration_language=narration_language,
+                    narration_copy=st.session_state.get(narration_copy_key, ''),
+                    drama_genre=drama_genre,
+                    original_sound_ratio=original_sound_ratio,
+                    prompt_category=summary_config["prompt_category"],
+                    search_keywords=summary_config["search_keywords"],
+                    empty_title_message_key=summary_config["empty_title_message_key"],
+                    web_search_context_description=summary_config["web_search_context_description"],
+                )
 
     if script_path in SUMMARY_SCRIPT_MODES:
         summary_config = _summary_mode_config(script_path)
@@ -2212,6 +2273,39 @@ def render_script_buttons(tr, params):
         ui_state.save_ui_state({
             narration_copy_key: str(st.session_state.get(narration_copy_key, "") or "")
         })
+
+        seg_results = st.session_state.get("segmented_scripts") or []
+        if seg_results:
+            try:
+                from app.services import op_detector as _opd
+                def _short_clock(sec):
+                    return _opd.fmt_clock(sec)[3:8]
+            except Exception:
+                def _short_clock(sec):
+                    return f"{int(sec // 60):02d}:{int(sec % 60):02d}"
+            st.markdown("#### 🎬 剧情分段脚本（每段可独立成片）")
+            for seg in seg_results:
+                seg_cols = st.columns([4.2, 1.0], vertical_alignment="center")
+                with seg_cols[0]:
+                    st.caption(
+                        f"第{seg['part']}段《{seg['title']}》 "
+                        f"{_short_clock(seg['start'])}-{_short_clock(seg['end'])} | "
+                        f"{len(seg.get('items') or [])} 个片段 | {(seg.get('summary') or '')[:80]}"
+                    )
+                with seg_cols[1]:
+                    if st.button("加载此段脚本", key=f"load_seg_{seg['part']}_{os.path.basename(seg['script_path'])}", use_container_width=True):
+                        st.session_state['video_clip_json'] = seg.get('items') or []
+                        st.session_state['video_clip_json_path'] = seg['script_path']
+                        st.session_state['segmented_current_part'] = seg['part']
+                        try:
+                            config.app["video_clip_json_path"] = seg['script_path']
+                            ui_state.save_ui_state({"video_clip_json_path": seg['script_path']})
+                        except Exception:
+                            pass
+                        st.success(f"已加载第{seg['part']}段脚本，可直接点击「生成视频」；也可以使用「批量生成分段视频」")
+            if st.button("🗑 清空分段结果", key="clear_segmented_scripts"):
+                st.session_state.pop("segmented_scripts", None)
+                st.rerun()
 
     if action_clicked and script_path not in SUMMARY_SCRIPT_MODES:
         if script_path == "auto":

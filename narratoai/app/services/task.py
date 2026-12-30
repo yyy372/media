@@ -498,6 +498,30 @@ def start_subclip(task_id: str, params: VideoClipParams, subclip_path_videos: di
         logger.error(f"解说脚本文件不存在: {video_script_path}，请先点击【保存脚本】按钮保存脚本后再生成视频")
         raise ValueError("解说脚本文件不存在！请先点击【保存脚本】按钮保存脚本后再生成视频。")
 
+    # 裁剪阶段兜底防护：排除片头曲/片尾曲/广告等非剧情区间（即使旧脚本里包含也会被剔除）
+    try:
+        from app.services import op_detector
+        _exclude_ranges = op_detector.load_latest_video_ranges(
+            getattr(params, "video_origin_path", "") or ""
+        )
+        if _exclude_ranges:
+            _filtered, _removed = op_detector.filter_script_items(list_script, _exclude_ranges)
+            if _removed:
+                logger.warning(
+                    f"裁剪阶段已排除 {len(_removed)} 个落在片头曲/非剧情区间的片段: "
+                    + ", ".join(
+                        f"{op_detector.fmt_clock(r['start'])}-{op_detector.fmt_clock(r['end'])}"
+                        for r in _exclude_ranges
+                    )
+                )
+                list_script = _filtered
+                if not list_script:
+                    raise ValueError("排除片头曲/非剧情区间后没有可用的剪辑片段")
+    except ValueError:
+        raise
+    except Exception as _exc:
+        logger.warning(f"裁剪阶段片头曲排除失败（忽略）: {_exc}")
+
     """
     2. 使用 TTS 生成音频素材
     """
@@ -809,6 +833,30 @@ def start_subclip_unified(task_id: str, params: VideoClipParams):
     else:
         logger.error(f"解说脚本文件不存在: {video_script_path}，请先点击【保存脚本】按钮保存脚本后再生成视频")
         raise ValueError("解说脚本文件不存在！请先点击【保存脚本】按钮保存脚本后再生成视频。")
+
+    # 裁剪阶段兜底防护：排除片头曲/片尾曲/广告等非剧情区间（即使旧脚本里包含也会被剔除）
+    try:
+        from app.services import op_detector
+        _exclude_ranges = op_detector.load_latest_video_ranges(
+            getattr(params, "video_origin_path", "") or ""
+        )
+        if _exclude_ranges:
+            _filtered, _removed = op_detector.filter_script_items(list_script, _exclude_ranges)
+            if _removed:
+                logger.warning(
+                    f"裁剪阶段已排除 {len(_removed)} 个落在片头曲/非剧情区间的片段: "
+                    + ", ".join(
+                        f"{op_detector.fmt_clock(r['start'])}-{op_detector.fmt_clock(r['end'])}"
+                        for r in _exclude_ranges
+                    )
+                )
+                list_script = _filtered
+                if not list_script:
+                    raise ValueError("排除片头曲/非剧情区间后没有可用的剪辑片段")
+    except ValueError:
+        raise
+    except Exception as _exc:
+        logger.warning(f"裁剪阶段片头曲排除失败（忽略）: {_exc}")
 
     """
     2. 使用 TTS 生成音频素材
